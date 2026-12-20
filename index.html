@@ -975,16 +975,6 @@
         </span>
       </div>
 
-      <!-- Left & Right Screen Edge Zoom Drag Zones (Drag Inward = Zoom Out • Drag Outward = Zoom In) -->
-      <div id="cameraZoomEdgeLeft" class="pdf-zoom-edge left-0 z-20" style="top: 15%; bottom: 26%;"
-        title="Drag inward (right) to Zoom Out • Drag outward (left) to Zoom In">
-        <div class="pdf-zoom-edge-bar"></div>
-      </div>
-      <div id="cameraZoomEdgeRight" class="pdf-zoom-edge right-0 z-20" style="top: 15%; bottom: 26%;"
-        title="Drag inward (left) to Zoom Out • Drag outward (right) to Zoom In">
-        <div class="pdf-zoom-edge-bar"></div>
-      </div>
-
       <!-- Top Translucent Controls (Drag Left-to-Right / Right-to-Left) -->
       <div id="cameraTopBar"
         class="relative z-20 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 bg-gradient-to-b from-black/80 via-black/40 to-transparent overflow-x-auto camera-top-scroll select-none shrink-0 cursor-grab">
@@ -1050,25 +1040,22 @@
           </div>
         </div>
 
-        <!-- On-Screen Zoom Out / Drag Left-Right / Zoom In Bar -->
+        <!-- On-Screen Zoom Out / Zoom In Step Controls -->
         <div class="px-4 pt-1 pb-1.5 flex items-center justify-center shrink-0">
           <div id="cameraZoomControl"
             class="inline-flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/65 border border-white/20 backdrop-blur-md shadow-lg select-none touch-none">
             <button id="cameraZoomOutBtn" type="button" onclick="onCameraZoomStepClick(-0.1)"
               class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-white text-sm font-bold flex items-center justify-center transition"
               title="Zoom Out (-10%)" aria-label="Zoom Out">−</button>
-            <div id="cameraZoomDragBtn" role="slider" aria-label="Drag inward toward center for Zoom Out, outward from center for Zoom In"
+            <div id="cameraZoomDragBtn" role="status" aria-label="Current camera zoom level"
               aria-valuemin="5" aria-valuemax="300" aria-valuenow="100"
-              class="relative w-40 sm:w-48 h-7 rounded-full bg-white/10 overflow-hidden cursor-ew-resize flex items-center justify-between px-2.5 touch-none select-none"
-              title="Drag inward toward center = Zoom Out (5%) • Drag outward away from center = Zoom In (300%)">
+              class="relative w-24 sm:w-28 h-7 rounded-full bg-white/10 overflow-hidden flex items-center justify-center px-2.5 select-none"
+              title="Double-tap to reset to 100% normal view">
               <div id="cameraZoomTrackFill"
                 class="absolute inset-y-0 bg-emerald-500/35 border-x-2 border-emerald-400 pointer-events-none"
                 style="left: 33.90%; width: 32.2%"></div>
-              <div class="absolute inset-y-1 left-1/2 -translate-x-1/2 w-px bg-white/30 pointer-events-none"></div>
-              <span class="relative z-10 text-[10px] font-bold text-slate-300 pointer-events-none">◀</span>
               <span id="cameraZoomDragLabel"
                 class="relative z-10 text-[11px] font-extrabold text-white pointer-events-none">100%</span>
-              <span class="relative z-10 text-[10px] font-bold text-slate-300 pointer-events-none">▶</span>
             </div>
             <button id="cameraZoomInBtn" type="button" onclick="onCameraZoomStepClick(0.1)"
               class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-white text-sm font-bold flex items-center justify-center transition"

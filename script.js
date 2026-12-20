@@ -918,135 +918,13 @@
         resetCameraScanHint();
       };
 
-      // 1. On-screen Zoom Control: symmetric inward toward center = Zoom Out, outward = Zoom In + 2-finger pinch
-      if (ctrl) {
-        const ctrlPointers = new Map();
-        let dragging = false;
-        let moved = false;
-        let isPinching = false;
-        let startX = 0;
-        let startSide = 'right';
-        let startZoom = DEFAULT_CAMERA_ZOOM;
-        let startPinchDist = 0;
-        let activePtrId = null;
-
-        ctrl.addEventListener('pointerdown', e => {
-          ctrlPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          if (ctrlPointers.size >= 2) {
-            isPinching = true;
-            dragging = false;
-            moved = true;
-            const pts = Array.from(ctrlPointers.values());
-            startPinchDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
-            startZoom = state.cameraZoom ?? DEFAULT_CAMERA_ZOOM;
-            return;
-          }
-          dragging = true;
-          moved = false;
-          startX = e.clientX;
-          startZoom = state.cameraZoom ?? DEFAULT_CAMERA_ZOOM;
-          activePtrId = e.pointerId;
-          const refRect = (dragBtn || ctrl).getBoundingClientRect();
-          const centerX = refRect.left + refRect.width / 2;
-          startSide = e.clientX < centerX ? 'left' : 'right';
-        });
-
-        window.addEventListener('pointermove', e => {
-          if (ctrlPointers.has(e.pointerId)) {
-            ctrlPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          }
-          if (isPinching && ctrlPointers.size >= 2) {
-            if (e.cancelable) e.preventDefault();
-            const pts = Array.from(ctrlPointers.values());
-            const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-            const delta = dist - startPinchDist;
-            const nextZoom = clampCameraZoom(startZoom + delta / 90);
-            setCameraZoom(nextZoom);
-            updateZoomFeedback(nextZoom, delta);
-            return;
-          }
-          if (!dragging || e.pointerId !== activePtrId) return;
-          const dx = e.clientX - startX;
-          if (!moved && Math.abs(dx) <= 4) return;
-          moved = true;
-          if (e.cancelable) e.preventDefault();
-          // Both sides: drag inward toward center = Zoom Out (5%), drag outward = Zoom In (300%)
-          const outwardDelta = startSide === 'left' ? -dx : dx;
-          const nextZoom = clampCameraZoom(startZoom + outwardDelta / 75);
-          setCameraZoom(nextZoom);
-          updateZoomFeedback(nextZoom, outwardDelta);
-        });
-
-        const endCtrlPtr = e => {
-          ctrlPointers.delete(e.pointerId);
-          if (isPinching && ctrlPointers.size < 2) {
-            isPinching = false;
-            cameraZoomSuppressClick = true;
-            setTimeout(() => { cameraZoomSuppressClick = false; }, 60);
-            resetZoomFeedback();
-          }
-          if (!dragging || (activePtrId !== null && e.pointerId !== activePtrId)) return;
-          dragging = false;
-          activePtrId = null;
-          if (moved) {
-            cameraZoomSuppressClick = true;
-            setTimeout(() => { cameraZoomSuppressClick = false; }, 60);
-            resetZoomFeedback();
-          }
-        };
-
-        window.addEventListener('pointerup', endCtrlPtr);
-        window.addEventListener('pointercancel', endCtrlPtr);
-
-        if (dragBtn) {
-          dragBtn.addEventListener('dblclick', e => {
-            e.preventDefault();
-            setCameraZoom(DEFAULT_CAMERA_ZOOM);
-          });
-        }
-      }
-
-      // 2. Left & Right Edge Zoom Drag Handles on Camera Viewfinder
-      const bindEdgeZoom = (el, side) => {
-        if (!el) return;
-        let dragging = false;
-        let startX = 0;
-        let startZoom = DEFAULT_CAMERA_ZOOM;
-
-        el.addEventListener('pointerdown', e => {
+      // Left/right drag zoom disabled; double-tap zoom label resets to 100%
+      if (dragBtn) {
+        dragBtn.addEventListener('dblclick', e => {
           e.preventDefault();
-          e.stopPropagation();
-          dragging = true;
-          startX = e.clientX;
-          startZoom = state.cameraZoom ?? DEFAULT_CAMERA_ZOOM;
-          el.classList.add('edge-active');
-          try { el.setPointerCapture(e.pointerId); } catch (_) {}
+          setCameraZoom(DEFAULT_CAMERA_ZOOM);
         });
-
-        el.addEventListener('pointermove', e => {
-          if (!dragging) return;
-          if (e.cancelable) e.preventDefault();
-          e.stopPropagation();
-          const dx = e.clientX - startX;
-          const outwardDelta = side === 'left' ? -dx : dx;
-          const nextZoom = clampCameraZoom(startZoom + outwardDelta / 90);
-          setCameraZoom(nextZoom);
-          updateZoomFeedback(nextZoom, outwardDelta);
-        });
-
-        const endEdge = e => {
-          if (!dragging) return;
-          dragging = false;
-          el.classList.remove('edge-active');
-          try { el.releasePointerCapture(e.pointerId); } catch (_) {}
-          resetZoomFeedback();
-        };
-
-        el.addEventListener('pointerup', endEdge);
-        el.addEventListener('pointercancel', endEdge);
-      };
-      bindEdgeZoom(document.getElementById('cameraZoomEdgeLeft'), 'left');
-      bindEdgeZoom(document.getElementById('cameraZoomEdgeRight'), 'right');
+      }
 
       // 3. Vertical Focus Drag Slider + Viewfinder 1-Finger Drag Up/Down Focus + 2-Finger Pinch Zoom
       const focusTrack = document.getElementById('cameraFocusTrack');
@@ -1142,7 +1020,7 @@
             const pts = Array.from(shellPointers.values());
             const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
             const delta = dist - pinchStartDist;
-            const nextZoom = clampCameraZoom(pinchStartZoom + delta / 90);
+            const nextZoom = clampCameraZoom(pinchStartZoom + delta / 220);
             setCameraZoom(nextZoom);
             updateZoomFeedback(nextZoom, delta);
             return;
