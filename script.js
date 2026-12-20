@@ -56,7 +56,6 @@
       cameraFacing: 'environment',
       cameraTorchOn: false,
       cameraGridVisible: false,
-      cameraRatio: 'full',
       cameraZoom: 1.0,
       cameraDigitalZoom: 1.0,
       cameraFocusMode: 'auto',
@@ -421,14 +420,6 @@
     const MAX_CAMERA_ZOOM = 3.0;
     const DEFAULT_CAMERA_ZOOM = 1.0;
     const CAMERA_ZOOM_STEPS = [1.0, 1.5, 2.0, 3.0, 0.05, 0.25, 0.6, 0.9];
-    const CAMERA_RATIO_OPTIONS = [
-      { key: 'full', label: 'Full Screen', cssAspect: 'auto', ratio: null },
-      { key: 'a4', label: 'A4 Scanner', cssAspect: '210 / 297', ratio: 210 / 297 },
-      { key: '9:16', label: '9:16 Scanner', cssAspect: '9 / 16', ratio: 9 / 16 },
-      { key: '9:18', label: '9:18 Scanner', cssAspect: '9 / 18', ratio: 9 / 18 },
-      { key: '9:20', label: '9:20 Scanner', cssAspect: '9 / 20', ratio: 9 / 20 },
-      { key: '9:21', label: '9:21 Scanner', cssAspect: '9 / 21', ratio: 9 / 21 }
-    ];
     let cameraZoomHwBusy = false;
     let cameraZoomHwPending = null;
     let cameraZoomSuppressClick = false;
@@ -439,10 +430,7 @@
     let cameraScanHintTimer = null;
 
     function getCameraIdleHint() {
-      if (state.cameraRatio === 'full') return 'Full Screen Scanner • 2× tap max focus';
-      return state.cameraRatio === 'a4'
-        ? 'Ready to scan A4 • 2× tap max focus'
-        : 'Ready to scan document';
+      return 'Full Screen Scanner • 2× tap max focus';
     }
 
     function resetCameraScanHint() {
@@ -747,88 +735,20 @@
       }, 280);
     }
 
-    function getActiveCameraRatioOption() {
-      return CAMERA_RATIO_OPTIONS.find(o => o.key === state.cameraRatio) || CAMERA_RATIO_OPTIONS[0];
-    }
-
-    function syncCameraRatioUI() {
-      const opt = getActiveCameraRatioOption();
-      const labelEl = document.getElementById('cameraRatioLabel');
-      if (labelEl) labelEl.textContent = opt.label;
-
-      const modal = document.getElementById('cameraModal');
-      const shell = document.getElementById('cameraShell');
+    function syncCameraScannerLayout() {
       const stage = document.getElementById('cameraScannerStage');
       const box = document.getElementById('cameraScannerBox');
-      const topBar = document.getElementById('cameraTopBar');
-      const bottomDock = document.getElementById('cameraBottomDock');
-      const isFullScreenMode = opt.key === 'full';
-
-      if (modal) {
-        modal.style.padding = isFullScreenMode ? '0' : '';
+      if (stage) {
+        stage.style.top = '';
+        stage.style.bottom = '';
       }
-
-      if (shell) {
-        if (isFullScreenMode) {
-          shell.style.width = '100%';
-          shell.style.height = '100%';
-          shell.style.maxWidth = 'none';
-          shell.style.maxHeight = 'none';
-          shell.style.borderRadius = '0';
-          shell.style.borderWidth = '0';
-          shell.style.aspectRatio = '';
-        } else {
-          shell.style.width = '';
-          shell.style.height = '';
-          shell.style.maxWidth = '';
-          shell.style.maxHeight = '';
-          shell.style.borderRadius = '';
-          shell.style.borderWidth = '';
-          const isDesktopViewport = window.innerWidth >= 768 && window.innerHeight >= 620;
-          shell.style.aspectRatio = isDesktopViewport ? opt.cssAspect : '';
-        }
-      }
-
-      if (stage && box) {
-        if (opt.key === 'a4' && shell) {
-          const shellRect = shell.getBoundingClientRect();
-          if (shellRect.height > 0) {
-            const topRect = topBar && topBar.getBoundingClientRect();
-            const botRect = bottomDock && bottomDock.getBoundingClientRect();
-            const topInset = topRect && topRect.height ? Math.max(10, topRect.bottom - shellRect.top + 6) : 60;
-            const botInset = botRect && botRect.height ? Math.max(10, shellRect.bottom - botRect.top + 6) : 148;
-            stage.style.top = `${Math.round(topInset)}px`;
-            stage.style.bottom = `${Math.round(botInset)}px`;
-          }
-          box.style.boxShadow = '';
-        } else {
-          stage.style.top = '';
-          stage.style.bottom = '';
-          box.style.boxShadow = '';
-        }
-
-        if (isFullScreenMode || !opt.ratio) {
-          box.style.width = '100%';
-          box.style.height = '100%';
-        } else {
-          const sRect = stage.getBoundingClientRect();
-          if (sRect.width > 0 && sRect.height > 0) {
-            const boxW = Math.min(sRect.width, sRect.height * opt.ratio);
-            const boxH = Math.min(sRect.height, boxW / opt.ratio);
-            box.style.width = `${Math.round(boxW)}px`;
-            box.style.height = `${Math.round(boxH)}px`;
-          }
-        }
+      if (box) {
+        box.style.width = '100%';
+        box.style.height = '100%';
+        box.style.boxShadow = '';
       }
       resetCameraScanHint();
       syncCameraZoomUI();
-    }
-
-    function cycleCameraRatio() {
-      const idx = CAMERA_RATIO_OPTIONS.findIndex(o => o.key === state.cameraRatio);
-      const next = CAMERA_RATIO_OPTIONS[(idx + 1) % CAMERA_RATIO_OPTIONS.length];
-      state.cameraRatio = next.key;
-      syncCameraRatioUI();
     }
 
     function clampCameraZoom(val) {
@@ -1293,7 +1213,7 @@
 
       const syncCameraIfOpen = () => {
         const modal = document.getElementById('cameraModal');
-        if (modal && !modal.classList.contains('hidden')) syncCameraRatioUI();
+        if (modal && !modal.classList.contains('hidden')) syncCameraScannerLayout();
       };
       const camVideo = document.getElementById('cameraVideo');
       if (camVideo && !camVideo.dataset.metaInit) {
@@ -1412,9 +1332,9 @@
       const topBar = document.getElementById('cameraTopBar');
       if (topBar) topBar.scrollLeft = 0;
       syncCameraGridUI();
-      syncCameraRatioUI();
+      syncCameraScannerLayout();
       syncCameraFocusUI();
-      requestAnimationFrame(() => syncCameraRatioUI());
+      requestAnimationFrame(() => syncCameraScannerLayout());
       try {
         await startCameraStream();
       } catch (err) {
@@ -1581,7 +1501,7 @@
       syncCameraFocusUI();
       // Keep native 100% normal camera view on open (auto-zoom disabled)
       syncCameraZoomUI();
-      syncCameraRatioUI();
+      syncCameraScannerLayout();
       resetCameraScanHint();
     }
 
@@ -1684,7 +1604,7 @@
       const z = Math.max(MIN_CAMERA_ZOOM, Number(digitalZoom) || 1);
       const sw = Math.min(srcW, Math.max(1, Math.round(coverW / z)));
       // Match native object-fit: cover at normal 100% zoom; expand height only when zoomed out (< 100%)
-      const preserveFullHeight = z < 0.995 && state.cameraRatio !== 'a4';
+      const preserveFullHeight = z < 0.995;
       const sh = preserveFullHeight ? srcH : Math.min(srcH, Math.max(1, Math.round(coverH / z)));
       const sx = Math.max(0, Math.round((srcW - sw) / 2));
       const sy = preserveFullHeight ? 0 : Math.max(0, Math.round((srcH - sh) / 2));
@@ -1749,12 +1669,10 @@
       if (hint) hint.textContent = 'Scanning document...';
 
       const box = document.getElementById('cameraScannerBox');
-      const ratioOpt = getActiveCameraRatioOption();
-      const targetEl = (state.cameraRatio === 'full' && shell) ? shell : (box || shell || video);
+      const targetEl = shell || box || video;
       const boxRect = targetEl && targetEl.getBoundingClientRect();
       const rect = (boxRect && boxRect.width > 20 && boxRect.height > 20) ? boxRect : (shell || video).getBoundingClientRect();
-      const fallbackRatio = (shell && shell.clientHeight) ? (shell.clientWidth / shell.clientHeight) : (9 / 16);
-      const viewRatio = (rect.width && rect.height) ? (rect.width / rect.height) : (ratioOpt.ratio || fallbackRatio);
+      const viewRatio = (rect.width && rect.height) ? (rect.width / rect.height) : (9 / 16);
 
       try {
         const ready = await waitForVideoReady(video, myReqId, 600);
@@ -3607,8 +3525,8 @@
       const titleEl = document.getElementById('cropViewTitle');
       const applyLbl = document.getElementById('applyCropBtnLabel');
       if (backLbl) backLbl.textContent = fromCamera ? 'Retake' : 'Back';
-      if (titleEl) titleEl.textContent = fromCamera ? (state.cameraRatio === 'a4' ? 'Adjust A4 Corners' : 'Adjust Corners') : 'Crop & Enhance';
-      if (applyLbl) applyLbl.textContent = fromCamera ? (state.cameraRatio === 'a4' ? 'Add A4 to PDF' : 'Add to PDF') : 'Crop';
+      if (titleEl) titleEl.textContent = fromCamera ? 'Adjust Corners' : 'Crop & Enhance';
+      if (applyLbl) applyLbl.textContent = fromCamera ? 'Add to PDF' : 'Crop';
 
       document.getElementById('cropView').classList.remove('hidden');
       syncViewerFilterTemplatesVisibility();
@@ -4944,22 +4862,7 @@
       try {
         clearCropPreviewCache();
         const srcCanvas = state.crop.rawCanvas || document.getElementById('cropCanvas');
-        let targetRatio = state.crop.aspectRatio;
-        if (!targetRatio && state.crop.fromCamera && state.cameraRatio === 'a4') {
-          const quadW = Math.max(
-            Math.hypot((c.tr.x - c.tl.x) * srcCanvas.width, (c.tr.y - c.tl.y) * srcCanvas.height),
-            Math.hypot((c.br.x - c.bl.x) * srcCanvas.width, (c.br.y - c.bl.y) * srcCanvas.height)
-          );
-          const quadH = Math.max(
-            Math.hypot((c.bl.x - c.tl.x) * srcCanvas.width, (c.bl.y - c.tl.y) * srcCanvas.height),
-            Math.hypot((c.br.x - c.tr.x) * srcCanvas.width, (c.br.y - c.tr.y) * srcCanvas.height)
-          );
-          const rawRatio = quadW / Math.max(1, quadH);
-          if (rawRatio >= 0.45 && rawRatio <= 2.2) {
-            targetRatio = rawRatio > 1.05 ? (297 / 210) : (210 / 297);
-          }
-        }
-        out = perspectiveWarpCanvas(srcCanvas, c, targetRatio);
+        out = perspectiveWarpCanvas(srcCanvas, c, state.crop.aspectRatio);
         enhanceDocumentCanvas(out, state.crop.enhanceMode);
 
         const newBase = out.toDataURL('image/jpeg', 0.94);
@@ -4987,11 +4890,7 @@
           await syncExistingTemplatePagesSize();
           updateWorkspaceUI();
           openViewerById(newPage.id);
-          showToast(
-            state.cameraRatio === 'a4'
-              ? 'A4 document added to PDF!'
-              : (enhanceApplied ? 'Crystal-clear document captured!' : 'Photo cropped & saved!')
-          );
+          showToast(enhanceApplied ? 'Crystal-clear document captured!' : 'Photo cropped & saved!');
         } else {
           const page = state.pages[state.activePageIndex];
           if (page) {
