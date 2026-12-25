@@ -926,10 +926,33 @@
       }, 280);
     }
 
+    function resetAppViewportZoom() {
+      try {
+        window.scrollTo(0, 0);
+        if (document.documentElement) document.documentElement.scrollLeft = 0;
+        if (document.body) document.body.scrollLeft = 0;
+        const meta = document.getElementById('appViewportMeta') || document.querySelector('meta[name="viewport"]');
+        if (meta) {
+          const vv = window.visualViewport;
+          const lockedContent = 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+          if (vv && vv.scale > 1.01) {
+            meta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover');
+            requestAnimationFrame(() => {
+              meta.setAttribute('content', lockedContent);
+              window.scrollTo(0, 0);
+            });
+          } else {
+            meta.setAttribute('content', lockedContent);
+          }
+        }
+      } catch (_) {}
+    }
+
     function syncCameraScannerLayout() {
       const shell = document.getElementById('cameraShell');
       const stage = document.getElementById('cameraScannerStage');
       const box = document.getElementById('cameraScannerBox');
+      const video = document.getElementById('cameraVideo');
       if (shell) {
         const isDesktopViewport = window.innerWidth >= 768 && window.innerHeight >= 620;
         shell.style.aspectRatio = isDesktopViewport ? '9 / 16' : '';
@@ -940,10 +963,22 @@
         box.style.boxShadow = '';
         const sRect = stage.getBoundingClientRect();
         if (sRect.width > 0 && sRect.height > 0) {
-          const boxW = Math.min(sRect.width, sRect.height * DEFAULT_CAMERA_RATIO);
-          const boxH = Math.min(sRect.height, boxW / DEFAULT_CAMERA_RATIO);
-          box.style.width = `${Math.round(boxW)}px`;
-          box.style.height = `${Math.round(boxH)}px`;
+          let boxW = sRect.width;
+          let boxH = sRect.height;
+          if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+            const vRect = video.getBoundingClientRect();
+            const fitW = vRect.width > 0 ? vRect.width : sRect.width;
+            const fitH = vRect.height > 0 ? vRect.height : sRect.height;
+            const scale = Math.min(fitW / video.videoWidth, fitH / video.videoHeight);
+            boxW = Math.min(sRect.width, video.videoWidth * scale);
+            boxH = Math.min(sRect.height, video.videoHeight * scale);
+          } else {
+            const natRatio = 3 / 4;
+            boxW = Math.min(sRect.width, sRect.height * natRatio);
+            boxH = Math.min(sRect.height, boxW / natRatio);
+          }
+          box.style.width = `${Math.max(40, Math.round(boxW))}px`;
+          box.style.height = `${Math.max(40, Math.round(boxH))}px`;
         } else {
           box.style.width = '100%';
           box.style.height = '100%';
@@ -1103,6 +1138,7 @@
       }
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState !== 'visible') return;
+        resetAppViewportZoom();
         const modal = document.getElementById('cameraModal');
         if (!modal || modal.classList.contains('hidden') || isCapturingCamera) return;
         const track = state.cameraStream && state.cameraStream.getVideoTracks()[0];
@@ -1112,6 +1148,8 @@
           syncCameraIfOpen();
         }
       });
+      window.addEventListener('focus', resetAppViewportZoom);
+      window.addEventListener('pageshow', resetAppViewportZoom);
     }
 
     function initCameraTopBarDrag() {
@@ -1185,6 +1223,7 @@
     }
 
     async function openCameraModal() {
+      resetAppViewportZoom();
       state.cameraTorchOn = false;
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
@@ -1275,15 +1314,17 @@
 
       state.cameraFacing = 'environment';
       const isPortrait = window.innerHeight >= window.innerWidth;
-      const stdW = isPortrait ? 1080 : 1920;
-      const stdH = isPortrait ? 1920 : 1080;
+      // Prefer full 4:3 sensor field-of-view (avoids mobile 16:9 ISP video zoom crop)
+      const prefRatio = isPortrait ? (3 / 4) : (4 / 3);
+      const prefW = isPortrait ? 1200 : 1600;
+      const prefH = isPortrait ? 1600 : 1200;
 
       // Mobile-compatible rear camera constraints cascade (auto-adapts to device sensor & WebViews)
       const attempts = [
-        { video: { facingMode: { exact: 'environment' }, width: { ideal: stdW }, height: { ideal: stdH } }, audio: false },
-        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+        { video: { facingMode: { exact: 'environment' }, aspectRatio: { ideal: prefRatio }, width: { ideal: prefW }, height: { ideal: prefH } }, audio: false },
+        { video: { facingMode: { ideal: 'environment' }, aspectRatio: { ideal: prefRatio }, width: { ideal: prefW }, height: { ideal: prefH } }, audio: false },
         { video: { facingMode: { exact: 'environment' } }, audio: false },
-        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false },
         { video: { facingMode: { ideal: 'environment' } }, audio: false },
         { video: true, audio: false }
       ];
@@ -1371,6 +1412,11 @@
           if (caps && Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
             track.applyConstraints({ advanced: [{ whiteBalanceMode: 'continuous' }] }).catch(() => {});
           }
+          // Reset hardware camera zoom to normal wide 1x view so sensor never opens zoomed in
+          if (caps && caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+            const normalZoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max, 1));
+            track.applyConstraints({ advanced: [{ zoom: normalZoom }] }).catch(() => {});
+          }
         } catch (_) {}
       }
       syncCameraFocusUI();
@@ -1423,6 +1469,7 @@
       cameraStreamReqId++;
       stopCameraStream();
       document.getElementById('cameraModal').classList.add('hidden');
+      resetAppViewportZoom();
     }
 
     function closeCameraModalForGallery() {
@@ -1432,6 +1479,7 @@
         if (req !== cameraStreamReqId) return;
         const modal = document.getElementById('cameraModal');
         if (modal) modal.classList.add('hidden');
+        resetAppViewportZoom();
       }, 80);
     }
 
@@ -1469,7 +1517,10 @@
       const vRect = video.getBoundingClientRect();
       const bRect = box && box.getBoundingClientRect();
       if (vRect && bRect && vRect.width > 20 && vRect.height > 20 && bRect.width > 20 && bRect.height > 20) {
-        const scale = Math.max(vRect.width / vw, vRect.height / vh);
+        const isContain = window.getComputedStyle(video).objectFit === 'contain';
+        const scale = isContain
+          ? Math.min(vRect.width / vw, vRect.height / vh)
+          : Math.max(vRect.width / vw, vRect.height / vh);
         const renderW = vw * scale;
         const renderH = vh * scale;
         const renderLeft = vRect.left + (vRect.width - renderW) / 2;
@@ -2499,6 +2550,7 @@
       if (idx === -1) return;
       state.activePageIndex = idx;
       resetViewerZoom(false);
+      resetAppViewportZoom();
       document.getElementById('viewerView').classList.remove('hidden');
       document.getElementById('brightnessPanel').classList.add('hidden');
       document.getElementById('viewerPdfName').textContent = state.pdfName;
@@ -3480,6 +3532,7 @@
       const cropCanvas = document.getElementById('cropCanvas');
       if (cropCanvas) freeCanvas(cropCanvas);
       syncViewerFilterTemplatesVisibility();
+      resetAppViewportZoom();
     }
 
     async function handleCropBack() {

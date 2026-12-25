@@ -31,12 +31,37 @@
       -webkit-tap-highlight-color: transparent;
     }
 
+    html {
+      width: 100%;
+      max-width: 100vw;
+      overflow-x: hidden;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+      touch-action: manipulation;
+    }
+
     body {
+      width: 100%;
+      max-width: 100vw;
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
       background-color: var(--bg-app);
       color: var(--text-primary);
       overflow-x: hidden;
+      touch-action: manipulation;
       transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    button,
+    label,
+    #cameraModal,
+    #cameraShell,
+    #cropView,
+    #viewerView {
+      touch-action: manipulation;
+    }
+
+    #cameraViewportWrap {
+      touch-action: none;
     }
 
     .t-app { background-color: var(--bg-app); color: var(--text-primary); }
