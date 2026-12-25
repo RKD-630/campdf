@@ -552,11 +552,6 @@
       scheduleNextCameraLiveScan();
     }
 
-    function isFullFrameEdgeNoiseQuad(q) {
-      return q.tl.x <= 0.025 && q.bl.x <= 0.025 && q.tr.x >= 0.975 && q.br.x >= 0.975 &&
-        q.tl.y <= 0.025 && q.tr.y <= 0.025 && q.bl.y >= 0.975 && q.br.y >= 0.975;
-    }
-
     function runCameraLiveDocScanTick() {
       cameraLiveScanTimer = null;
       const modal = document.getElementById('cameraModal');
@@ -585,10 +580,9 @@
         cameraLiveScanCanvas = document.createElement('canvas');
       }
 
-      const candidate = detectDocumentQuadFromSource(
-        video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, 144, cameraLiveScanCanvas
+      const validRaw = detectDocumentQuadFromSource(
+        video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, 144, cameraLiveScanCanvas, true
       );
-      const validRaw = (candidate && !isFullFrameEdgeNoiseQuad(candidate)) ? candidate : null;
       const now = performance.now();
 
       if (validRaw) {
@@ -3844,7 +3838,7 @@
       };
     }
 
-    function detectDocumentQuadFromSource(drawable, sx, sy, srcW, srcH, targetSampleW = 180, reuseCanvas = null) {
+    function detectDocumentQuadFromSource(drawable, sx, sy, srcW, srcH, targetSampleW = 180, reuseCanvas = null, allowFullPageFallback = false) {
       if (!drawable || !srcW || !srcH) return null;
       const ownsCanvas = !reuseCanvas;
       const sample = reuseCanvas || document.createElement('canvas');
@@ -3891,61 +3885,69 @@
         }
 
         const topPts = [], botPts = [], leftPts = [], rightPts = [];
-        const xStart = Math.floor(sw * 0.14), xEnd = Math.ceil(sw * 0.86);
-        const yStart = Math.floor(sh * 0.14), yEnd = Math.ceil(sh * 0.86);
-        const maxScanY = Math.floor(sh * 0.45);
-        const maxScanX = Math.floor(sw * 0.45);
+        const xStart = Math.floor(sw * 0.10), xEnd = Math.ceil(sw * 0.90);
+        const yStart = Math.floor(sh * 0.10), yEnd = Math.ceil(sh * 0.90);
+        const maxScanY = Math.floor(sh * 0.44);
+        const maxScanX = Math.floor(sw * 0.44);
 
         for (let x = xStart; x <= xEnd; x += 2) {
-          let bestTopY = -1, bestTopScore = 18;
-          for (let y = 3; y < maxScanY; y++) {
+          let bestTopY = -1, bestTopScore = 16;
+          for (let y = 1; y < maxScanY; y++) {
             const g = grad[y * sw + x];
-            const stepDiff = Math.abs(smooth[Math.min(sh - 1, y + 3) * sw + x] - smooth[Math.max(0, y - 3) * sw + x]);
-            if (g > bestTopScore && stepDiff > 16) {
+            const outerLum = smooth[Math.max(0, y - 3) * sw + x];
+            const innerLum = smooth[Math.min(sh - 1, y + 3) * sw + x];
+            const stepDiff = Math.abs(innerLum - outerLum);
+            if (g > bestTopScore && stepDiff > 14) {
               bestTopScore = g;
               bestTopY = y;
-              if (g > 38) break;
+              if (g > 36 && innerLum > outerLum + 10) break;
             }
           }
-          if (bestTopY > 2) topPts.push({ x, y: bestTopY });
+          if (bestTopY >= 1) topPts.push({ x, y: bestTopY });
 
-          let bestBotY = -1, bestBotScore = 18;
-          for (let y = sh - 4; y > sh - maxScanY; y--) {
+          let bestBotY = -1, bestBotScore = 16;
+          for (let y = sh - 2; y > sh - maxScanY; y--) {
             const g = grad[y * sw + x];
-            const stepDiff = Math.abs(smooth[Math.min(sh - 1, y + 3) * sw + x] - smooth[Math.max(0, y - 3) * sw + x]);
-            if (g > bestBotScore && stepDiff > 16) {
+            const innerLum = smooth[Math.max(0, y - 3) * sw + x];
+            const outerLum = smooth[Math.min(sh - 1, y + 3) * sw + x];
+            const stepDiff = Math.abs(innerLum - outerLum);
+            if (g > bestBotScore && stepDiff > 14) {
               bestBotScore = g;
               bestBotY = y;
-              if (g > 38) break;
+              if (g > 36 && innerLum > outerLum + 10) break;
             }
           }
-          if (bestBotY > 0) botPts.push({ x, y: bestBotY });
+          if (bestBotY >= 1) botPts.push({ x, y: bestBotY });
         }
 
         for (let y = yStart; y <= yEnd; y += 2) {
-          let bestLeftX = -1, bestLeftScore = 18;
-          for (let x = 3; x < maxScanX; x++) {
+          let bestLeftX = -1, bestLeftScore = 16;
+          for (let x = 1; x < maxScanX; x++) {
             const g = grad[y * sw + x];
-            const stepDiff = Math.abs(smooth[y * sw + Math.min(sw - 1, x + 3)] - smooth[y * sw + Math.max(0, x - 3)]);
-            if (g > bestLeftScore && stepDiff > 16) {
+            const outerLum = smooth[y * sw + Math.max(0, x - 3)];
+            const innerLum = smooth[y * sw + Math.min(sw - 1, x + 3)];
+            const stepDiff = Math.abs(innerLum - outerLum);
+            if (g > bestLeftScore && stepDiff > 14) {
               bestLeftScore = g;
               bestLeftX = x;
-              if (g > 38) break;
+              if (g > 36 && innerLum > outerLum + 10) break;
             }
           }
-          if (bestLeftX > 2) leftPts.push({ x: bestLeftX, y });
+          if (bestLeftX >= 1) leftPts.push({ x: bestLeftX, y });
 
-          let bestRightX = -1, bestRightScore = 18;
-          for (let x = sw - 4; x > sw - maxScanX; x--) {
+          let bestRightX = -1, bestRightScore = 16;
+          for (let x = sw - 2; x > sw - maxScanX; x--) {
             const g = grad[y * sw + x];
-            const stepDiff = Math.abs(smooth[y * sw + Math.min(sw - 1, x + 3)] - smooth[y * sw + Math.max(0, x - 3)]);
-            if (g > bestRightScore && stepDiff > 16) {
+            const innerLum = smooth[y * sw + Math.max(0, x - 3)];
+            const outerLum = smooth[y * sw + Math.min(sw - 1, x + 3)];
+            const stepDiff = Math.abs(innerLum - outerLum);
+            if (g > bestRightScore && stepDiff > 14) {
               bestRightScore = g;
               bestRightX = x;
-              if (g > 38) break;
+              if (g > 36 && innerLum > outerLum + 10) break;
             }
           }
-          if (bestRightX > 0) rightPts.push({ x: bestRightX, y });
+          if (bestRightX >= 1) rightPts.push({ x: bestRightX, y });
         }
 
         const Ltop = fitLineRansac(topPts, true);
@@ -3972,7 +3974,7 @@
               (cand.br.x * cand.bl.y - cand.bl.x * cand.br.y) +
               (cand.bl.x * cand.tl.y - cand.tl.x * cand.bl.y)
             );
-            if (area > 0.16 && area < 0.96 && isValidConvexQuad(cand)) {
+            if (area > 0.14 && area <= 0.995 && isValidConvexQuad(cand)) {
               detected = cand;
             }
           }
@@ -3995,15 +3997,42 @@
             }
             const bw = (maxX - minX) / sw;
             const bh = (maxY - minY) / sh;
-            if (bw > 0.35 && bh > 0.35 && bw < 0.97 && bh < 0.97) {
+            if (bw > 0.30 && bh > 0.30 && bw <= 0.99 && bh <= 0.99) {
               const cand = cornersFromRect(
-                Math.max(0.01, minX / sw),
-                Math.max(0.01, minY / sh),
-                Math.min(0.98, bw),
-                Math.min(0.98, bh)
+                Math.max(0.005, minX / sw),
+                Math.max(0.005, minY / sh),
+                Math.min(0.99, bw),
+                Math.min(0.99, bh)
               );
               if (isValidConvexQuad(cand)) detected = cand;
             }
+          }
+        }
+
+        // Third pass: full-page camera fallback when paper fills the viewfinder with real document text/content
+        if (!detected && allowFullPageFallback) {
+          let lumSum = 0;
+          let count = 0;
+          let edgePixels = 0;
+          const x0 = Math.floor(sw * 0.12), x1 = Math.ceil(sw * 0.88);
+          const y0 = Math.floor(sh * 0.12), y1 = Math.ceil(sh * 0.88);
+          for (let y = y0; y < y1; y++) {
+            for (let x = x0; x < x1; x++) {
+              const idx = y * sw + x;
+              lumSum += lum[idx];
+              if (grad[idx] > 20) edgePixels++;
+              count++;
+            }
+          }
+          const meanLum = count ? (lumSum / count) : 0;
+          const edgeRatio = count ? (edgePixels / count) : 0;
+          if (meanLum >= 140 && edgeRatio >= 0.03) {
+            detected = {
+              tl: { x: 0.006, y: 0.006 },
+              tr: { x: 0.994, y: 0.006 },
+              br: { x: 0.994, y: 0.994 },
+              bl: { x: 0.006, y: 0.994 }
+            };
           }
         }
       } catch (_) {} finally {
