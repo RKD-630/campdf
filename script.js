@@ -4856,12 +4856,19 @@
       octx.imageSmoothingEnabled = true;
       octx.imageSmoothingQuality = 'high';
 
-      const scale = Math.min(a4W / srcCanvas.width, a4H / srcCanvas.height);
-      const drawW = Math.round(srcCanvas.width * scale);
-      const drawH = Math.round(srcCanvas.height * scale);
-      const drawX = Math.round((a4W - drawW) / 2);
-      const drawY = Math.round((a4H - drawH) / 2);
-      octx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, drawX, drawY, drawW, drawH);
+      const srcRatio = srcCanvas.width / Math.max(1, srcCanvas.height);
+      const a4Ratio = a4W / a4H;
+      if (Math.abs(srcRatio - a4Ratio) / a4Ratio <= 0.10) {
+        // Fill the entire A4 sheet edge-to-edge cleanly when document proportions match portrait/landscape A4
+        octx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, 0, 0, a4W, a4H);
+      } else {
+        const scale = Math.min(a4W / srcCanvas.width, a4H / srcCanvas.height);
+        const drawW = Math.round(srcCanvas.width * scale);
+        const drawH = Math.round(srcCanvas.height * scale);
+        const drawX = Math.round((a4W - drawW) / 2);
+        const drawY = Math.round((a4H - drawH) / 2);
+        octx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, drawX, drawY, drawW, drawH);
+      }
       return out;
     }
 
@@ -4891,12 +4898,24 @@
       try {
         clearCropPreviewCache();
         const srcCanvas = state.crop.rawCanvas || document.getElementById('cropCanvas');
-        out = perspectiveWarpCanvas(srcCanvas, c, state.crop.aspectRatio);
-        enhanceDocumentCanvas(out, state.crop.enhanceMode);
-
-        // Convert camera-scanned documents to standard A4 page size unless user picked another ratio (e.g. Square / ID Card)
         const convertToA4 = state.crop.fromCamera &&
           (!state.crop.ratioKey || state.crop.ratioKey === 'original' || state.crop.ratioKey === 'a4');
+        let warpTargetRatio = state.crop.aspectRatio;
+        if (!warpTargetRatio && convertToA4 && srcCanvas && srcCanvas.width && srcCanvas.height) {
+          const avgW = ((Math.hypot((c.tr.x - c.tl.x) * srcCanvas.width, (c.tr.y - c.tl.y) * srcCanvas.height) +
+            Math.hypot((c.br.x - c.bl.x) * srcCanvas.width, (c.br.y - c.bl.y) * srcCanvas.height)) / 2);
+          const avgH = ((Math.hypot((c.bl.x - c.tl.x) * srcCanvas.width, (c.bl.y - c.tl.y) * srcCanvas.height) +
+            Math.hypot((c.br.x - c.tr.x) * srcCanvas.width, (c.br.y - c.tr.y) * srcCanvas.height)) / 2);
+          const quadRatio = avgW / Math.max(1, avgH);
+          const a4Target = (avgW > avgH * 1.12) ? (297 / 210) : (210 / 297);
+          if (Math.abs(quadRatio - a4Target) / a4Target <= 0.35) {
+            warpTargetRatio = a4Target;
+          }
+        }
+        out = perspectiveWarpCanvas(srcCanvas, c, warpTargetRatio);
+        enhanceDocumentCanvas(out, state.crop.enhanceMode);
+
+        // Convert camera-scanned documents to standard A4 full-page size unless user picked another ratio
         if (convertToA4) {
           a4Out = convertCanvasToA4Sheet(out);
           freeCanvas(out);
@@ -5509,9 +5528,13 @@
               const a4H = orientation === 'l' ? 595.28 : 841.89;
               if (!pdf) pdf = new JsPDFCtor({ orientation, unit: 'pt', format: 'a4', compress: true });
               else pdf.addPage('a4', orientation);
-              const ratio = Math.min(a4W / width, a4H / height);
-              const drawW = width * ratio, drawH = height * ratio;
-              pdf.addImage(imgData, 'JPEG', (a4W - drawW) / 2, (a4H - drawH) / 2, drawW, drawH, undefined, compression);
+              if (Math.abs((width / Math.max(1, height)) - (a4W / a4H)) < 0.01) {
+                pdf.addImage(imgData, 'JPEG', 0, 0, a4W, a4H, undefined, compression);
+              } else {
+                const ratio = Math.min(a4W / width, a4H / height);
+                const drawW = width * ratio, drawH = height * ratio;
+                pdf.addImage(imgData, 'JPEG', (a4W - drawW) / 2, (a4H - drawH) / 2, drawW, drawH, undefined, compression);
+              }
             } else {
               if (!pdf) pdf = new JsPDFCtor({ orientation, unit: 'px', format: [width, height], compress: true });
               else pdf.addPage([width, height], orientation);
