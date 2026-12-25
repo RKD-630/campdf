@@ -4806,6 +4806,36 @@
       return canvas;
     }
 
+    function convertCanvasToA4Sheet(srcCanvas) {
+      if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) {
+        throw new Error('Source document canvas is unavailable for A4 conversion.');
+      }
+      const isLandscape = srcCanvas.width > srcCanvas.height * 1.12;
+      // Standard 150 DPI ISO A4 sheet dimensions (210mm x 297mm)
+      const a4W = isLandscape ? 1754 : 1240;
+      const a4H = isLandscape ? 1240 : 1754;
+      const out = document.createElement('canvas');
+      out.width = a4W;
+      out.height = a4H;
+      const octx = out.getContext('2d');
+      if (!octx) {
+        freeCanvas(out);
+        throw new Error('Unable to allocate A4 document canvas.');
+      }
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(0, 0, a4W, a4H);
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = 'high';
+
+      const scale = Math.min(a4W / srcCanvas.width, a4H / srcCanvas.height);
+      const drawW = Math.round(srcCanvas.width * scale);
+      const drawH = Math.round(srcCanvas.height * scale);
+      const drawX = Math.round((a4W - drawW) / 2);
+      const drawY = Math.round((a4H - drawH) / 2);
+      octx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, drawX, drawY, drawW, drawH);
+      return out;
+    }
+
     async function applyCropAndProceed() {
       hideCropError();
       const c = state.crop.corners;
@@ -4828,11 +4858,22 @@
       if (applyBtn) applyBtn.disabled = true;
 
       let out = null;
+      let a4Out = null;
       try {
         clearCropPreviewCache();
         const srcCanvas = state.crop.rawCanvas || document.getElementById('cropCanvas');
         out = perspectiveWarpCanvas(srcCanvas, c, state.crop.aspectRatio);
         enhanceDocumentCanvas(out, state.crop.enhanceMode);
+
+        // Convert camera-scanned documents to standard A4 page size unless user picked another ratio (e.g. Square / ID Card)
+        const convertToA4 = state.crop.fromCamera &&
+          (!state.crop.ratioKey || state.crop.ratioKey === 'original' || state.crop.ratioKey === 'a4');
+        if (convertToA4) {
+          a4Out = convertCanvasToA4Sheet(out);
+          freeCanvas(out);
+          out = a4Out;
+          a4Out = null;
+        }
 
         const newBase = out.toDataURL('image/jpeg', 0.94);
         if (!isValidImageDataUrl(newBase)) {
@@ -4845,6 +4886,8 @@
         const enhanceApplied = state.crop.enhanceMode !== 'original';
 
         if (state.crop.fromCamera) {
+          state.exportFormat = 'pdf';
+          state.exportPageFit = 'a4';
           const newPage = {
             id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
             title: `Camera_Scan_${state.pages.length + 1}.jpg`,
@@ -4859,7 +4902,7 @@
           await syncExistingTemplatePagesSize();
           updateWorkspaceUI();
           openViewerById(newPage.id);
-          showToast(enhanceApplied ? 'Crystal-clear document captured!' : 'Photo cropped & saved!');
+          showToast(convertToA4 ? 'Document scanned in A4 PDF format!' : (enhanceApplied ? 'Crystal-clear document captured!' : 'Photo cropped & saved!'));
         } else {
           const page = state.pages[state.activePageIndex];
           if (page) {
@@ -4882,6 +4925,7 @@
         showCropError((err && err.message) ? err.message : 'Unable to apply crop. Please try again.');
       } finally {
         if (out) freeCanvas(out);
+        if (a4Out) freeCanvas(a4Out);
         if (applyBtn) applyBtn.disabled = false;
       }
     }
@@ -5270,6 +5314,7 @@
     function openSaveModal() {
       if (!state.pages.length) { showToast('Add at least one page first'); return; }
       exportFileNameEdited = false;
+      setExportFormat(state.exportFormat);
       document.getElementById('exportFileName').value = getNextExportFileName(state.pdfName, state.exportFormat);
       setExportPageFit(state.exportPageFit);
       updateExportHints();
