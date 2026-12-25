@@ -442,8 +442,6 @@
     let cameraLiveStableSince = 0;
     let cameraLiveMissStreak = 0;
     let cameraAutoCaptured = false;
-    let cameraLastAutoTextFocusAt = 0;
-    let cameraLastTextPoi = null;
 
     function triggerHapticFeedback(pattern = 22) {
       try {
@@ -647,118 +645,10 @@
       cameraLiveStableSince = 0;
       cameraLiveMissStreak = 0;
       cameraAutoCaptured = false;
-      cameraLastAutoTextFocusAt = 0;
-      cameraLastTextPoi = null;
       updateCameraLiveDocOverlay(null, 0);
       if (clearCanvas && cameraLiveScanCanvas) {
         freeCanvas(cameraLiveScanCanvas);
         cameraLiveScanCanvas = null;
-      }
-    }
-
-    function findTextFocusAnchor(sampleCanvas, quad) {
-      const centerFallback = quad ? {
-        nx: Math.max(0.1, Math.min(0.9, (quad.tl.x + quad.tr.x + quad.br.x + quad.bl.x) / 4)),
-        ny: Math.max(0.1, Math.min(0.9, (quad.tl.y + quad.tr.y + quad.br.y + quad.bl.y) / 4)),
-        hasText: false
-      } : { nx: 0.5, ny: 0.5, hasText: false };
-
-      if (!sampleCanvas || !sampleCanvas.width || !sampleCanvas.height || !quad) return centerFallback;
-      const sctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
-      if (!sctx) return centerFallback;
-
-      const sw = sampleCanvas.width;
-      const sh = sampleCanvas.height;
-      let data;
-      try {
-        data = sctx.getImageData(0, 0, sw, sh).data;
-      } catch (_) {
-        return centerFallback;
-      }
-
-      // Compute inner bounding region shrunk 10% inward so outer paper borders aren't treated as text
-      const minX = Math.max(0.08, Math.min(quad.tl.x, quad.bl.x));
-      const maxX = Math.min(0.92, Math.max(quad.tr.x, quad.br.x));
-      const minY = Math.max(0.08, Math.min(quad.tl.y, quad.tr.y));
-      const maxY = Math.min(0.92, Math.max(quad.bl.y, quad.br.y));
-      const padX = (maxX - minX) * 0.1;
-      const padY = (maxY - minY) * 0.1;
-      const x0 = Math.max(2, Math.floor((minX + padX) * sw));
-      const x1 = Math.min(sw - 3, Math.ceil((maxX - padX) * sw));
-      const y0 = Math.max(2, Math.floor((minY + padY) * sh));
-      const y1 = Math.min(sh - 3, Math.ceil((maxY - padY) * sh));
-      if (x1 - x0 < 12 || y1 - y0 < 12) return centerFallback;
-
-      // Score 3x3 cells inside the page for sharp printed ink strokes on bright paper
-      const cols = 3, rows = 3;
-      const cellW = Math.max(1, (x1 - x0) / cols);
-      const cellH = Math.max(1, (y1 - y0) / rows);
-      const cellScores = new Float32Array(cols * rows);
-      const lumAt = (px, py) => {
-        const idx = (py * sw + px) * 4;
-        return 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
-      };
-
-      for (let y = y0; y < y1; y += 2) {
-        const ry = Math.min(rows - 1, Math.floor((y - y0) / cellH));
-        for (let x = x0; x < x1; x += 2) {
-          const lC = lumAt(x, y);
-          const lR = lumAt(x + 1, y);
-          const lD = lumAt(x, y + 1);
-          const stroke = Math.abs(lC - lR) + Math.abs(lC - lD);
-          if (stroke > 26 && Math.max(lC, lR, lD) > 95) {
-            const cx = Math.min(cols - 1, Math.floor((x - x0) / cellW));
-            cellScores[ry * cols + cx] += stroke;
-          }
-        }
-      }
-
-      let bestIdx = -1;
-      let bestScore = 0;
-      for (let i = 0; i < cellScores.length; i++) {
-        if (cellScores[i] > bestScore) {
-          bestScore = cellScores[i];
-          bestIdx = i;
-        }
-      }
-
-      if (bestIdx < 0 || bestScore < 420) return centerFallback;
-      const bx = bestIdx % cols;
-      const by = Math.floor(bestIdx / cols);
-      return {
-        nx: Math.max(0.08, Math.min(0.92, (x0 + (bx + 0.5) * cellW) / sw)),
-        ny: Math.max(0.08, Math.min(0.92, (y0 + (by + 0.5) * cellH) / sh)),
-        hasText: true
-      };
-    }
-
-    function autoFocusOnDetectedText(video, cropRect, quad, targetBox, isFreshDoc) {
-      if (state.cameraFocusMode !== 'auto' || !state.cameraStream || !video || !video.videoWidth || !video.videoHeight) return;
-      const track = state.cameraStream.getVideoTracks()[0];
-      if (!track) return;
-
-      const anchor = findTextFocusAnchor(cameraLiveScanCanvas, quad);
-      const vidPoiX = Math.max(0.05, Math.min(0.95, (cropRect.sx + anchor.nx * cropRect.sw) / video.videoWidth));
-      const vidPoiY = Math.max(0.05, Math.min(0.95, (cropRect.sy + anchor.ny * cropRect.sh) / video.videoHeight));
-
-      const now = performance.now();
-      const movedDist = cameraLastTextPoi
-        ? Math.hypot(vidPoiX - cameraLastTextPoi.x, vidPoiY - cameraLastTextPoi.y)
-        : 1;
-      if (!isFreshDoc && movedDist < 0.09 && (now - cameraLastAutoTextFocusAt) < 950) {
-        return;
-      }
-
-      cameraLastAutoTextFocusAt = now;
-      cameraLastTextPoi = { x: vidPoiX, y: vidPoiY };
-      applyContinuousCameraFocus(track, vidPoiX, vidPoiY);
-
-      if (isFreshDoc && anchor.hasText) {
-        const bRect = targetBox && targetBox.getBoundingClientRect();
-        if (bRect && bRect.width > 20 && bRect.height > 20) {
-          pulseCameraFocusReticle(bRect.left + anchor.nx * bRect.width, bRect.top + anchor.ny * bRect.height, false);
-        }
-        flashCameraScanHint('Focusing on text...', 650);
       }
     }
 
@@ -835,8 +725,6 @@
 
         cameraLiveSmoothedQuad = smoothed;
         cameraLiveDetectedQuad = smoothed;
-
-        autoFocusOnDetectedText(video, cropRect, smoothed, targetEl, !prev);
 
         if (!cameraLiveStableSince || maxDelta > 0.065) {
           cameraLiveStableSince = now;
@@ -1104,7 +992,7 @@
       flashCameraScanHint('Continuous Focus Active', 1200);
     }
 
-    function applyContinuousCameraFocus(track, poiX = null, poiY = null) {
+    function applyContinuousCameraFocus(track) {
       if (!track || typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function') return;
       try {
         const caps = track.getCapabilities();
@@ -1113,9 +1001,6 @@
           adv.focusMode = 'continuous';
         } else if (Array.isArray(caps?.focusMode) && caps.focusMode.includes('single-shot')) {
           adv.focusMode = 'single-shot';
-        }
-        if (caps?.pointsOfInterest && typeof poiX === 'number' && typeof poiY === 'number') {
-          adv.pointsOfInterest = [{ x: Math.max(0.05, Math.min(0.95, poiX)), y: Math.max(0.05, Math.min(0.95, poiY)) }];
         }
         if (Array.isArray(caps?.exposureMode) && caps.exposureMode.includes('continuous')) {
           adv.exposureMode = 'continuous';
@@ -3806,12 +3691,26 @@
       updateCropOverlayUI();
     }
 
+    function computeQuadArea(c) {
+      if (!c) return 0;
+      return 0.5 * Math.abs(
+        (c.tl.x * c.tr.y - c.tr.x * c.tl.y) +
+        (c.tr.x * c.br.y - c.br.x * c.tr.y) +
+        (c.br.x * c.bl.y - c.bl.x * c.br.y) +
+        (c.bl.x * c.tl.y - c.tl.x * c.bl.y)
+      );
+    }
+
     async function openCropModeForCapture(dataUrl, presetCorners = null, modeCfg = null) {
       if (eraserState.active) exitEraserMode(false);
       const cfg = modeCfg || getCameraModeConfig();
-      const hasPreset = Boolean(presetCorners && isValidConvexQuad(presetCorners));
-      await initCropSession(dataUrl, true, cfg.enhanceMode || 'crystal', !hasPreset);
-      if (hasPreset) {
+      const validPreset = Boolean(presetCorners && isValidConvexQuad(presetCorners));
+      const usePresetDirectly = validPreset && computeQuadArea(presetCorners) < 0.94;
+      await initCropSession(dataUrl, true, cfg.enhanceMode || 'crystal', !usePresetDirectly);
+      if (usePresetDirectly) {
+        state.crop.corners = cloneCorners(presetCorners);
+        updateCropOverlayUI();
+      } else if (validPreset && computeQuadArea(state.crop.corners) >= 0.995) {
         state.crop.corners = cloneCorners(presetCorners);
         updateCropOverlayUI();
       }
@@ -4109,9 +4008,9 @@
           if (len < 12) continue;
 
           if (horizontal) {
-            if (Math.abs(dx) < 1e-3 || Math.abs(dy / dx) > 0.65) continue;
+            if (Math.abs(dx) < 1e-3 || Math.abs(dy / dx) > 0.85) continue;
           } else {
-            if (Math.abs(dy) < 1e-3 || Math.abs(dx / dy) > 0.65) continue;
+            if (Math.abs(dy) < 1e-3 || Math.abs(dx / dy) > 0.85) continue;
           }
 
           const nx = -dy / len;
@@ -4120,7 +4019,7 @@
           const inliers = [];
           for (let k = 0; k < n; k++) {
             const dist = Math.abs(nx * pts[k].x + ny * pts[k].y + c);
-            if (dist <= 2.6) inliers.push(pts[k]);
+            if (dist <= 3.0) inliers.push(pts[k]);
           }
           if (inliers.length > bestInliers.length) {
             bestInliers = inliers;
@@ -4128,7 +4027,7 @@
         }
       }
 
-      if (bestInliers.length < Math.max(8, Math.floor(n * 0.35))) return null;
+      if (bestInliers.length < Math.max(6, Math.floor(n * 0.30))) return null;
 
       // Least-squares fit over best inliers (y = m*x + b if horizontal, x = m*y + b if vertical)
       let s1 = 0, s2 = 0, s11 = 0, s12 = 0;
@@ -4145,7 +4044,7 @@
       if (Math.abs(denom) < 1e-6) return null;
       const slope = (mCount * s12 - s1 * s2) / denom;
       const intercept = (s2 - slope * s1) / mCount;
-      if (Math.abs(slope) > 0.65) return null;
+      if (Math.abs(slope) > 0.85) return null;
 
       return horizontal
         ? { a: slope, b: -1, c: intercept }
@@ -4162,7 +4061,80 @@
       };
     }
 
-    function detectDocumentQuadFromSource(drawable, sx, sy, srcW, srcH, targetSampleW = 180, reuseCanvas = null, allowFullPageFallback = false) {
+    function scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, side) {
+      const pts = [];
+      const isTop = side === 'top';
+      const isBot = side === 'bottom';
+      const isLeft = side === 'left';
+      const isHoriz = isTop || isBot;
+
+      const uStart = Math.floor((isHoriz ? sw : sh) * 0.08);
+      const uEnd = Math.ceil((isHoriz ? sw : sh) * 0.92);
+      const span = isHoriz ? sh : sw;
+      const maxDepth = Math.floor(span * 0.46);
+
+      const pix = (x, y) => y * sw + x;
+      const atRay = (u, d) => {
+        if (isTop) return pix(u, d);
+        if (isBot) return pix(u, sh - 1 - d);
+        if (isLeft) return pix(d, u);
+        return pix(sw - 1 - d, u);
+      };
+
+      for (let u = uStart; u <= uEnd; u += 2) {
+        let bestD = -1;
+        let bestScore = 18;
+        let bestWasCleanPaper = false;
+
+        for (let d = 1; d < maxDepth; d++) {
+          const idx = atRay(u, d);
+          const g = grad[idx];
+          if (g <= 10) continue;
+
+          // Average outer desk strip vs inner paper margin strip to suppress desk grain and interior text
+          let oR = 0, oG = 0, oB = 0, oL = 0, oCnt = 0;
+          for (let k = Math.max(0, d - 6); k <= d - 2; k++) {
+            const oi = atRay(u, k);
+            oR += rS[oi]; oG += gS[oi]; oB += bS[oi]; oL += smooth[oi];
+            oCnt++;
+          }
+          let iR = 0, iG = 0, iB = 0, iL = 0, iNoise = 0, iCnt = 0;
+          for (let k = d + 2; k <= Math.min(span - 1, d + 6); k++) {
+            const ii = atRay(u, k);
+            iR += rS[ii]; iG += gS[ii]; iB += bS[ii]; iL += smooth[ii];
+            iNoise += grad[ii];
+            iCnt++;
+          }
+          if (!oCnt || !iCnt) continue;
+
+          oR /= oCnt; oG /= oCnt; oB /= oCnt; oL /= oCnt;
+          iR /= iCnt; iG /= iCnt; iB /= iCnt; iL /= iCnt; iNoise /= iCnt;
+
+          const colorDiff = Math.hypot(iR - oR, iG - oG, iB - oB);
+          if (colorDiff < 15) continue;
+
+          const lumStep = iL - oL;
+          const score = g * 0.65 + colorDiff * 1.1 - iNoise * 0.5 + (lumStep > 6 ? lumStep * 0.35 : 0);
+          if (score > bestScore) {
+            bestScore = score;
+            bestD = d;
+            bestWasCleanPaper = (score > 68 && lumStep > 12 && iNoise < 18);
+          } else if (bestWasCleanPaper && d > bestD + 6) {
+            break;
+          }
+        }
+
+        if (bestD >= 1) {
+          if (isTop) pts.push({ x: u, y: bestD });
+          else if (isBot) pts.push({ x: u, y: sh - 1 - bestD });
+          else if (isLeft) pts.push({ x: bestD, y: u });
+          else pts.push({ x: sw - 1 - bestD, y: u });
+        }
+      }
+      return pts;
+    }
+
+    function detectDocumentQuadFromSource(drawable, sx, sy, srcW, srcH, targetSampleW = 200, reuseCanvas = null, allowFullPageFallback = false) {
       if (!drawable || !srcW || !srcH) return null;
       const ownsCanvas = !reuseCanvas;
       const sample = reuseCanvas || document.createElement('canvas');
@@ -4178,101 +4150,56 @@
         sctx.drawImage(drawable, sx, sy, srcW, srcH, 0, 0, sw, sh);
         const rgba = sctx.getImageData(0, 0, sw, sh).data;
 
-        const lum = new Float32Array(sw * sh);
-        for (let i = 0; i < sw * sh; i++) {
+        const nPix = sw * sh;
+        const rArr = new Float32Array(nPix);
+        const gArr = new Float32Array(nPix);
+        const bArr = new Float32Array(nPix);
+        const lum = new Float32Array(nPix);
+        for (let i = 0; i < nPix; i++) {
           const idx = i * 4;
-          lum[i] = 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
+          const r = rgba[idx], g = rgba[idx + 1], b = rgba[idx + 2];
+          rArr[i] = r; gArr[i] = g; bArr[i] = b;
+          lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
         }
 
-        // Light 3x3 smoothing to suppress paper text noise
-        const smooth = new Float32Array(sw * sh);
+        // 3x3 Gaussian smoothing across R, G, B, and Luminance
+        const rS = new Float32Array(nPix);
+        const gS = new Float32Array(nPix);
+        const bS = new Float32Array(nPix);
+        const smooth = new Float32Array(nPix);
         for (let y = 0; y < sh; y++) {
+          const y0 = Math.max(0, y - 1), y1 = Math.min(sh - 1, y + 1);
           for (let x = 0; x < sw; x++) {
             const x0 = Math.max(0, x - 1), x1 = Math.min(sw - 1, x + 1);
-            const y0 = Math.max(0, y - 1), y1 = Math.min(sh - 1, y + 1);
-            const val = (
-              lum[y0 * sw + x0] + 2 * lum[y0 * sw + x] + lum[y0 * sw + x1] +
-              2 * lum[y * sw + x0] + 4 * lum[y * sw + x] + 2 * lum[y * sw + x1] +
-              lum[y1 * sw + x0] + 2 * lum[y1 * sw + x] + lum[y1 * sw + x1]
-            ) / 16;
-            smooth[y * sw + x] = val;
+            const i00 = y0 * sw + x0, i01 = y0 * sw + x, i02 = y0 * sw + x1;
+            const i10 = y * sw + x0,  i11 = y * sw + x,  i12 = y * sw + x1;
+            const i20 = y1 * sw + x0, i21 = y1 * sw + x, i22 = y1 * sw + x1;
+            const o = y * sw + x;
+            smooth[o] = (lum[i00] + 2 * lum[i01] + lum[i02] + 2 * lum[i10] + 4 * lum[i11] + 2 * lum[i12] + lum[i20] + 2 * lum[i21] + lum[i22]) / 16;
+            rS[o] = (rArr[i00] + 2 * rArr[i01] + rArr[i02] + 2 * rArr[i10] + 4 * rArr[i11] + 2 * rArr[i12] + rArr[i20] + 2 * rArr[i21] + rArr[i22]) / 16;
+            gS[o] = (gArr[i00] + 2 * gArr[i01] + gArr[i02] + 2 * gArr[i10] + 4 * gArr[i11] + 2 * gArr[i12] + gArr[i20] + 2 * gArr[i21] + gArr[i22]) / 16;
+            bS[o] = (bArr[i00] + 2 * bArr[i01] + bArr[i02] + 2 * bArr[i10] + 4 * bArr[i11] + 2 * bArr[i12] + bArr[i20] + 2 * bArr[i21] + bArr[i22]) / 16;
           }
         }
 
-        const grad = new Float32Array(sw * sh);
+        // Color-aware edge gradient catches tan/wood vs white paper even at similar gray luminance
+        const grad = new Float32Array(nPix);
         for (let y = 1; y < sh - 1; y++) {
           for (let x = 1; x < sw - 1; x++) {
-            const gx = smooth[y * sw + (x + 1)] - smooth[y * sw + (x - 1)];
-            const gy = smooth[(y + 1) * sw + x] - smooth[(y - 1) * sw + x];
-            grad[y * sw + x] = Math.hypot(gx, gy);
+            const idx = y * sw + x;
+            const rt = idx + 1, lt = idx - 1, dn = idx + sw, up = idx - sw;
+            const gL = Math.hypot(smooth[rt] - smooth[lt], smooth[dn] - smooth[up]);
+            const gR = Math.hypot(rS[rt] - rS[lt], rS[dn] - rS[up]);
+            const gG = Math.hypot(gS[rt] - gS[lt], gS[dn] - gS[up]);
+            const gB = Math.hypot(bS[rt] - bS[lt], bS[dn] - bS[up]);
+            grad[idx] = Math.max(gL, 0.8 * Math.max(gR, gG, gB));
           }
         }
 
-        const topPts = [], botPts = [], leftPts = [], rightPts = [];
-        const xStart = Math.floor(sw * 0.10), xEnd = Math.ceil(sw * 0.90);
-        const yStart = Math.floor(sh * 0.10), yEnd = Math.ceil(sh * 0.90);
-        const maxScanY = Math.floor(sh * 0.44);
-        const maxScanX = Math.floor(sw * 0.44);
-
-        for (let x = xStart; x <= xEnd; x += 2) {
-          let bestTopY = -1, bestTopScore = 16;
-          for (let y = 1; y < maxScanY; y++) {
-            const g = grad[y * sw + x];
-            const outerLum = smooth[Math.max(0, y - 3) * sw + x];
-            const innerLum = smooth[Math.min(sh - 1, y + 3) * sw + x];
-            const stepDiff = Math.abs(innerLum - outerLum);
-            if (g > bestTopScore && stepDiff > 14) {
-              bestTopScore = g;
-              bestTopY = y;
-              if (g > 36 && innerLum > outerLum + 10) break;
-            }
-          }
-          if (bestTopY >= 1) topPts.push({ x, y: bestTopY });
-
-          let bestBotY = -1, bestBotScore = 16;
-          for (let y = sh - 2; y > sh - maxScanY; y--) {
-            const g = grad[y * sw + x];
-            const innerLum = smooth[Math.max(0, y - 3) * sw + x];
-            const outerLum = smooth[Math.min(sh - 1, y + 3) * sw + x];
-            const stepDiff = Math.abs(innerLum - outerLum);
-            if (g > bestBotScore && stepDiff > 14) {
-              bestBotScore = g;
-              bestBotY = y;
-              if (g > 36 && innerLum > outerLum + 10) break;
-            }
-          }
-          if (bestBotY >= 1) botPts.push({ x, y: bestBotY });
-        }
-
-        for (let y = yStart; y <= yEnd; y += 2) {
-          let bestLeftX = -1, bestLeftScore = 16;
-          for (let x = 1; x < maxScanX; x++) {
-            const g = grad[y * sw + x];
-            const outerLum = smooth[y * sw + Math.max(0, x - 3)];
-            const innerLum = smooth[y * sw + Math.min(sw - 1, x + 3)];
-            const stepDiff = Math.abs(innerLum - outerLum);
-            if (g > bestLeftScore && stepDiff > 14) {
-              bestLeftScore = g;
-              bestLeftX = x;
-              if (g > 36 && innerLum > outerLum + 10) break;
-            }
-          }
-          if (bestLeftX >= 1) leftPts.push({ x: bestLeftX, y });
-
-          let bestRightX = -1, bestRightScore = 16;
-          for (let x = sw - 2; x > sw - maxScanX; x--) {
-            const g = grad[y * sw + x];
-            const innerLum = smooth[y * sw + Math.max(0, x - 3)];
-            const outerLum = smooth[y * sw + Math.min(sw - 1, x + 3)];
-            const stepDiff = Math.abs(innerLum - outerLum);
-            if (g > bestRightScore && stepDiff > 14) {
-              bestRightScore = g;
-              bestRightX = x;
-              if (g > 36 && innerLum > outerLum + 10) break;
-            }
-          }
-          if (bestRightX >= 1) rightPts.push({ x: bestRightX, y });
-        }
+        const topPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'top');
+        const botPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'bottom');
+        const leftPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'left');
+        const rightPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'right');
 
         const Ltop = fitLineRansac(topPts, true);
         const Lbot = fitLineRansac(botPts, true);
@@ -4285,43 +4212,55 @@
           const brPx = intersectLines(Lbot, Lright);
           const blPx = intersectLines(Lbot, Lleft);
           if (tlPx && trPx && brPx && blPx) {
-            const clamp01 = v => Math.min(1, Math.max(0, v));
-            const cand = {
-              tl: { x: clamp01(tlPx.x / sw), y: clamp01(tlPx.y / sh) },
-              tr: { x: clamp01(trPx.x / sw), y: clamp01(trPx.y / sh) },
-              br: { x: clamp01(brPx.x / sw), y: clamp01(brPx.y / sh) },
-              bl: { x: clamp01(blPx.x / sw), y: clamp01(blPx.y / sh) }
-            };
-            const area = 0.5 * Math.abs(
-              (cand.tl.x * cand.tr.y - cand.tr.x * cand.tl.y) +
-              (cand.tr.x * cand.br.y - cand.br.x * cand.tr.y) +
-              (cand.br.x * cand.bl.y - cand.bl.x * cand.br.y) +
-              (cand.bl.x * cand.tl.y - cand.tl.x * cand.bl.y)
-            );
-            if (area > 0.14 && area <= 0.995 && isValidConvexQuad(cand)) {
-              detected = cand;
+            const inRange = p => (p.x / sw) >= -0.14 && (p.x / sw) <= 1.14 && (p.y / sh) >= -0.14 && (p.y / sh) <= 1.14;
+            if (inRange(tlPx) && inRange(trPx) && inRange(brPx) && inRange(blPx)) {
+              const clamp01 = v => Math.min(1, Math.max(0, v));
+              const cand = {
+                tl: { x: clamp01(tlPx.x / sw), y: clamp01(tlPx.y / sh) },
+                tr: { x: clamp01(trPx.x / sw), y: clamp01(trPx.y / sh) },
+                br: { x: clamp01(brPx.x / sw), y: clamp01(brPx.y / sh) },
+                bl: { x: clamp01(blPx.x / sw), y: clamp01(blPx.y / sh) }
+              };
+              const area = computeQuadArea(cand);
+              if (area > 0.12 && area <= 0.995 && isValidConvexQuad(cand)) {
+                detected = cand;
+              }
             }
           }
         }
 
-        // Secondary fallback only when outer corners clearly show a darker desk/background
+        // Secondary fallback: outlier-resistant foreground envelope vs outer corner background color
         if (!detected) {
-          const cornerAvg = (lum[0] + lum[sw - 1] + lum[(sh - 1) * sw] + lum[sh * sw - 1]) / 4;
-          if (cornerAvg < 165) {
-            let minX = sw, minY = sh, maxX = 0, maxY = 0;
+          const corners = [0, sw - 1, (sh - 1) * sw, sh * sw - 1];
+          const bgL = corners.reduce((a, i) => a + smooth[i], 0) / 4;
+          const bgR = corners.reduce((a, i) => a + rS[i], 0) / 4;
+          const bgG = corners.reduce((a, i) => a + gS[i], 0) / 4;
+          const bgB = corners.reduce((a, i) => a + bS[i], 0) / 4;
+          const cL = smooth[Math.floor(sh / 2) * sw + Math.floor(sw / 2)];
+          if (bgL < 175 || Math.abs(cL - bgL) > 28) {
+            const rowHits = new Int32Array(sh);
+            const colHits = new Int32Array(sw);
             for (let y = 1; y < sh - 1; y++) {
               for (let x = 1; x < sw - 1; x++) {
-                if (Math.abs(lum[y * sw + x] - cornerAvg) > 22) {
-                  if (x < minX) minX = x;
-                  if (x > maxX) maxX = x;
-                  if (y < minY) minY = y;
-                  if (y > maxY) maxY = y;
+                const idx = y * sw + x;
+                const dC = Math.hypot(rS[idx] - bgR, gS[idx] - bgG, bS[idx] - bgB);
+                if (dC > 34 || Math.abs(smooth[idx] - bgL) > 24) {
+                  rowHits[y]++;
+                  colHits[x]++;
                 }
               }
             }
+            const minColSupport = Math.max(6, Math.floor(sh * 0.18));
+            const minRowSupport = Math.max(6, Math.floor(sw * 0.18));
+            let minX = 0, maxX = sw - 1, minY = 0, maxY = sh - 1;
+            while (minX < sw - 1 && colHits[minX] < minColSupport) minX++;
+            while (maxX > minX && colHits[maxX] < minColSupport) maxX--;
+            while (minY < sh - 1 && rowHits[minY] < minRowSupport) minY++;
+            while (maxY > minY && rowHits[maxY] < minRowSupport) maxY--;
+
             const bw = (maxX - minX) / sw;
             const bh = (maxY - minY) / sh;
-            if (bw > 0.30 && bh > 0.30 && bw <= 0.99 && bh <= 0.99) {
+            if (bw > 0.25 && bh > 0.25 && bw <= 0.99 && bh <= 0.99) {
               const cand = cornersFromRect(
                 Math.max(0.005, minX / sw),
                 Math.max(0.005, minY / sh),
@@ -4369,7 +4308,7 @@
     function autoDetectDocumentQuad(showFeedback = true) {
       const c = state.crop.rawCanvas || document.getElementById('cropCanvas');
       if (!c || !c.width || !c.height) return false;
-      const detected = detectDocumentQuadFromSource(c, 0, 0, c.width, c.height, 180, null);
+      const detected = detectDocumentQuadFromSource(c, 0, 0, c.width, c.height, 200, null);
 
       if (detected) {
         state.crop.corners = detected;
