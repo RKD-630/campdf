@@ -55,6 +55,8 @@
       cameraStream: null,
       cameraFacing: 'environment',
       cameraAutoScan: true,
+      cameraMultiPage: false,
+      cameraCaptureMode: 'document',
       cameraTorchOn: false,
       cameraGridVisible: false,
       cameraFocusMode: 'auto',
@@ -421,6 +423,13 @@
     const CAMERA_PROGRESS_CIRCUMFERENCE = 2 * Math.PI * 29;
     const CAMERA_AUTO_STEADY_MS = 1050;
     const CAMERA_LIVE_SCAN_INTERVAL_MS = 140;
+    const CAMERA_CAPTURE_MODES = {
+      document: { label: 'Document', ratioKey: 'original', enhanceMode: 'crystal', convertA4: true, idleHint: 'Position full page in view' },
+      idcard:   { label: 'ID Card', ratioKey: 'idcard', enhanceMode: 'crystal', convertA4: false, idleHint: 'Align ID Card within frame' },
+      receipt:  { label: 'Receipt', ratioKey: 'original', enhanceMode: 'bw', convertA4: false, idleHint: 'Align Receipt within frame' },
+      card:     { label: 'Business Card', ratioKey: 'idcard', enhanceMode: 'magic', convertA4: false, idleHint: 'Align Business Card in view' }
+    };
+    let cameraBatchCount = 0;
     let cameraFocusHwBusy = false;
     let cameraFocusHwPending = null;
     let cameraFocusReticleTimer = null;
@@ -434,29 +443,105 @@
     let cameraLiveMissStreak = 0;
     let cameraAutoCaptured = false;
 
+    function triggerHapticFeedback(pattern = 22) {
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(pattern);
+        }
+      } catch (_) {}
+    }
+
+    function getCameraModeConfig() {
+      return CAMERA_CAPTURE_MODES[state.cameraCaptureMode] || CAMERA_CAPTURE_MODES.document;
+    }
+
     function getCameraIdleHint() {
+      const modeCfg = getCameraModeConfig();
       if (cameraLiveDetectedQuad) {
         return state.cameraAutoScan ? 'Document found. Remain steady.' : 'Document found. Tap shutter.';
       }
-      return state.cameraAutoScan ? 'Position document in view' : '9:16 Scanner • 2× tap max focus';
+      return state.cameraAutoScan ? modeCfg.idleHint : `${modeCfg.label} • 2× tap max focus`;
+    }
+
+    function setCameraHintText(text) {
+      const textEl = document.getElementById('cameraScanHintText');
+      if (textEl) {
+        textEl.textContent = text;
+        return;
+      }
+      const hintEl = document.getElementById('cameraScanHint');
+      if (hintEl) hintEl.textContent = text;
     }
 
     function resetCameraScanHint() {
       clearTimeout(cameraScanHintTimer);
       cameraScanHintTimer = null;
-      const hintEl = document.getElementById('cameraScanHint');
-      if (hintEl && !isCapturingCamera) hintEl.textContent = getCameraIdleHint();
+      if (!isCapturingCamera) setCameraHintText(getCameraIdleHint());
     }
 
     function flashCameraScanHint(text, ms = 1200) {
-      const hintEl = document.getElementById('cameraScanHint');
-      if (!hintEl || isCapturingCamera) return;
-      hintEl.textContent = text;
+      if (isCapturingCamera) return;
+      setCameraHintText(text);
       clearTimeout(cameraScanHintTimer);
       cameraScanHintTimer = setTimeout(() => {
         cameraScanHintTimer = null;
-        if (!isCapturingCamera) hintEl.textContent = getCameraIdleHint();
+        if (!isCapturingCamera) setCameraHintText(getCameraIdleHint());
       }, ms);
+    }
+
+    function syncCameraCaptureModeUI() {
+      const mode = CAMERA_CAPTURE_MODES[state.cameraCaptureMode] ? state.cameraCaptureMode : 'document';
+      state.cameraCaptureMode = mode;
+      document.querySelectorAll('.camera-mode-btn').forEach(btn => {
+        const active = btn.dataset.mode === mode;
+        btn.className = active
+          ? 'camera-mode-btn shrink-0 px-2.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/70 text-emerald-200 text-[11px] font-semibold backdrop-blur-sm transition'
+          : 'camera-mode-btn shrink-0 px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/15 border border-white/15 text-slate-300 text-[11px] font-semibold backdrop-blur-sm transition';
+      });
+      if (!cameraScanHintTimer && !isCapturingCamera) resetCameraScanHint();
+    }
+
+    function setCameraCaptureMode(mode) {
+      if (!CAMERA_CAPTURE_MODES[mode]) return;
+      state.cameraCaptureMode = mode;
+      cameraLiveStableSince = 0;
+      triggerHapticFeedback(12);
+      syncCameraCaptureModeUI();
+      flashCameraScanHint(`${CAMERA_CAPTURE_MODES[mode].label} mode`, 1000);
+    }
+
+    function syncCameraMultiPageUI() {
+      const btn = document.getElementById('cameraMultiBtn');
+      const doneBtn = document.getElementById('cameraDoneBatchBtn');
+      if (btn) {
+        btn.setAttribute('aria-pressed', state.cameraMultiPage ? 'true' : 'false');
+        btn.className = state.cameraMultiPage
+          ? 'px-2.5 py-1.5 rounded-full bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/70 text-cyan-200 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 backdrop-blur-md transition'
+          : 'px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-slate-300 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 backdrop-blur-md transition';
+        btn.textContent = state.cameraMultiPage && cameraBatchCount > 0 ? `Multi (${cameraBatchCount})` : 'Multi';
+      }
+      if (doneBtn) {
+        doneBtn.classList.toggle('hidden', cameraBatchCount <= 0);
+        doneBtn.textContent = `Done (${cameraBatchCount})`;
+      }
+    }
+
+    function toggleCameraMultiPage() {
+      state.cameraMultiPage = !state.cameraMultiPage;
+      triggerHapticFeedback(14);
+      syncCameraMultiPageUI();
+      flashCameraScanHint(state.cameraMultiPage ? 'Multi-page scan ON' : 'Single-page scan ON', 1100);
+    }
+
+    function finishCameraBatchSession() {
+      if (isCapturingCamera) return;
+      cameraBatchCount = 0;
+      closeCameraModal();
+      if (state.pages.length) {
+        state.exportFormat = 'pdf';
+        state.exportPageFit = 'a4';
+        openViewerById(state.pages[state.pages.length - 1].id);
+      }
     }
 
     function syncCameraAutoScanUI() {
@@ -497,28 +582,58 @@
       ring.style.strokeDashoffset = offset.toFixed(2);
     }
 
+    function buildCornerBracketSvgPath(quad) {
+      const seg = (a, b, len = 0.08) => {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const k = Math.min(0.32, len / d);
+        return { x: (a.x + dx * k) * 1000, y: (a.y + dy * k) * 1000 };
+      };
+      const cornerCmd = (pPrev, p, pNext) => {
+        const s1 = seg(p, pPrev);
+        const s2 = seg(p, pNext);
+        return `M${s1.x.toFixed(1)},${s1.y.toFixed(1)} L${(p.x * 1000).toFixed(1)},${(p.y * 1000).toFixed(1)} L${s2.x.toFixed(1)},${s2.y.toFixed(1)}`;
+      };
+      return [
+        cornerCmd(quad.bl, quad.tl, quad.tr),
+        cornerCmd(quad.tl, quad.tr, quad.br),
+        cornerCmd(quad.tr, quad.br, quad.bl),
+        cornerCmd(quad.br, quad.bl, quad.tl)
+      ].join(' ');
+    }
+
     function updateCameraLiveDocOverlay(quad, progress = 0) {
       const svg = document.getElementById('cameraDocOverlaySvg');
       const fillPoly = document.getElementById('cameraDocQuadFill');
       const linePoly = document.getElementById('cameraDocQuadOutline');
+      const cornerPath = document.getElementById('cameraDocCornerPaths');
+      const scanDot = document.getElementById('cameraScanDot');
+      const hasQuad = Boolean(quad && isValidConvexQuad(quad));
       if (svg && fillPoly && linePoly) {
-        if (quad && isValidConvexQuad(quad)) {
+        if (hasQuad) {
           const pts = [quad.tl, quad.tr, quad.br, quad.bl]
             .map(p => `${(p.x * 1000).toFixed(1)},${(p.y * 1000).toFixed(1)}`)
             .join(' ');
           fillPoly.setAttribute('points', pts);
           linePoly.setAttribute('points', pts);
+          if (cornerPath) cornerPath.setAttribute('d', buildCornerBracketSvgPath(quad));
           svg.classList.remove('hidden');
         } else {
           svg.classList.add('hidden');
           fillPoly.removeAttribute('points');
           linePoly.removeAttribute('points');
+          if (cornerPath) cornerPath.removeAttribute('d');
         }
       }
+      if (scanDot) {
+        scanDot.className = hasQuad
+          ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse shrink-0'
+          : 'w-1.5 h-1.5 rounded-full bg-emerald-400/50 shrink-0';
+      }
       setCameraAutoProgressRing(state.cameraAutoScan ? progress : 0);
-      const hintEl = document.getElementById('cameraScanHint');
-      if (hintEl && !cameraScanHintTimer && !isCapturingCamera) {
-        hintEl.textContent = getCameraIdleHint();
+      if (!cameraScanHintTimer && !isCapturingCamera) {
+        setCameraHintText(getCameraIdleHint());
       }
     }
 
@@ -989,7 +1104,7 @@
       const focusTrack = document.getElementById('cameraFocusTrack');
       const updateFocusHint = level => {
         const pct = Math.round(clampCameraFocusLevel(level) * 100);
-        if (hintEl) hintEl.textContent = `Focus • ${pct}%`;
+        setCameraHintText(`Focus • ${pct}%`);
       };
       const resetFocusHint = () => {
         resetCameraScanHint();
@@ -1226,8 +1341,11 @@
       clearTimeout(cameraFocusMaxSettleTimer);
       cameraFocusMaxSettleTimer = null;
       isCapturingCamera = false;
+      cameraBatchCount = 0;
       resetCameraLiveDocScan(true);
       syncCameraAutoScanUI();
+      syncCameraCaptureModeUI();
+      syncCameraMultiPageUI();
       const reticle = document.getElementById('cameraFocusReticle');
       if (reticle) {
         reticle.classList.add('hidden');
@@ -1578,12 +1696,20 @@
       const captureBtn = document.getElementById('cameraCaptureBtn');
       const beam = document.getElementById('cameraScannerBeam');
       const flash = document.getElementById('cameraCaptureFlash');
-      const hint = document.getElementById('cameraScanHint');
-      if (captureBtn) captureBtn.disabled = true;
+      const successCheck = document.getElementById('cameraSuccessCheck');
+      if (captureBtn) {
+        captureBtn.disabled = true;
+        captureBtn.classList.remove('is-capturing-pulse');
+        void captureBtn.offsetWidth;
+        captureBtn.classList.add('is-capturing-pulse');
+      }
       if (beam) beam.classList.add('is-capturing');
       if (flash) flash.classList.remove('hidden');
-      if (hint) hint.textContent = 'Scanning document...';
+      if (successCheck) successCheck.classList.add('hidden');
+      setCameraHintText('Capturing & enhancing...');
+      triggerHapticFeedback([16, 26, 22]);
 
+      const modeCfg = getCameraModeConfig();
       const box = document.getElementById('cameraScannerBox');
       const targetEl = box || shell || video;
       const boxRect = targetEl && targetEl.getBoundingClientRect();
@@ -1599,16 +1725,58 @@
         }
 
         const focusFilter = getCameraFocusCssFilter();
-        // Capture normal 9:16 scanner view with active focus clarity
         const dataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, focusFilter);
-        try { video.pause(); } catch (_) {}
+        if (successCheck) successCheck.classList.remove('hidden');
+        setCameraHintText('✓ Document captured');
 
-        await new Promise(r => setTimeout(r, 180));
+        if (state.cameraMultiPage) {
+          const img = await loadImage(dataUrl);
+          const capCanvas = document.createElement('canvas');
+          let outCanvas = null;
+          try {
+            capCanvas.width = img.naturalWidth;
+            capCanvas.height = img.naturalHeight;
+            capCanvas.getContext('2d').drawImage(img, 0, 0);
+            const corners = detectedPreset || detectDocumentQuadFromSource(capCanvas, 0, 0, capCanvas.width, capCanvas.height, 180, null, true) || createFullCorners();
+            const ratioVal = modeCfg.ratioKey !== 'original' ? (CROP_RATIO_MAP[modeCfg.ratioKey] || null) : null;
+            outCanvas = buildEnhancedPageCanvas(capCanvas, corners, modeCfg.enhanceMode, modeCfg.ratioKey, ratioVal, true);
+            const pageBase = outCanvas.toDataURL('image/jpeg', 0.94);
+            const thumbSrc = await generateThumbnail(pageBase);
+            state.exportFormat = 'pdf';
+            state.exportPageFit = 'a4';
+            state.pages.push({
+              id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              title: `${modeCfg.label.replace(/\s+/g, '_')}_${state.pages.length + 1}.jpg`,
+              type: 'camera',
+              baseSrc: pageBase,
+              thumbSrc,
+              cropEnhanced: modeCfg.enhanceMode !== 'original',
+              adjustments: createDefaultAdjustments()
+            });
+            cameraBatchCount++;
+            await syncExistingTemplatePagesSize();
+            updateWorkspaceUI();
+            syncCameraMultiPageUI();
+          } finally {
+            freeCanvas(capCanvas);
+            if (outCanvas) freeCanvas(outCanvas);
+          }
+
+          await new Promise(r => setTimeout(r, 260));
+          if (myReqId !== cameraStreamReqId || (modal && modal.classList.contains('hidden'))) return;
+          resetCameraLiveDocScan(false);
+          startCameraLiveDocScan();
+          flashCameraScanHint(`Added Page ${cameraBatchCount} • Scan next`, 1400);
+          return;
+        }
+
+        try { video.pause(); } catch (_) {}
+        await new Promise(r => setTimeout(r, 220));
         if (myReqId !== cameraStreamReqId || (modal && modal.classList.contains('hidden'))) return;
 
         // Free heavy live stream buffers before opening cropper canvases, keeping modal as fallback until cropView renders
         stopCameraStream();
-        await openCropModeForCapture(dataUrl, detectedPreset);
+        await openCropModeForCapture(dataUrl, detectedPreset, modeCfg);
         if (modal) modal.classList.add('hidden');
       } catch (err) {
         console.error('captureCameraPhoto error:', err);
@@ -1619,9 +1787,13 @@
         showCameraError((err && err.message) ? err.message : 'Scan failed. Tap Retry Camera or import a photo instead.');
       } finally {
         isCapturingCamera = false;
-        if (captureBtn) captureBtn.disabled = false;
+        if (captureBtn) {
+          captureBtn.disabled = false;
+          captureBtn.classList.remove('is-capturing-pulse');
+        }
         if (beam) beam.classList.remove('is-capturing');
         if (flash) flash.classList.add('hidden');
+        if (successCheck) successCheck.classList.add('hidden');
         resetCameraScanHint();
       }
     }
@@ -3488,13 +3660,19 @@
       updateCropOverlayUI();
     }
 
-    async function openCropModeForCapture(dataUrl, presetCorners = null) {
+    async function openCropModeForCapture(dataUrl, presetCorners = null, modeCfg = null) {
       if (eraserState.active) exitEraserMode(false);
+      const cfg = modeCfg || getCameraModeConfig();
       const hasPreset = Boolean(presetCorners && isValidConvexQuad(presetCorners));
-      await initCropSession(dataUrl, true, 'crystal', !hasPreset);
+      await initCropSession(dataUrl, true, cfg.enhanceMode || 'crystal', !hasPreset);
       if (hasPreset) {
         state.crop.corners = cloneCorners(presetCorners);
         updateCropOverlayUI();
+      }
+      if (cfg.ratioKey && cfg.ratioKey !== 'original') {
+        state.crop.ratioKey = cfg.ratioKey;
+        state.crop.aspectRatio = CROP_RATIO_MAP[cfg.ratioKey] || null;
+        syncCropRatioButtons();
       }
     }
 
@@ -4872,6 +5050,32 @@
       return out;
     }
 
+    function buildEnhancedPageCanvas(srcCanvas, corners, enhanceMode, ratioKey, aspectRatio, fromCamera) {
+      const convertToA4 = fromCamera &&
+        (!ratioKey || ratioKey === 'original' || ratioKey === 'a4');
+      let warpTargetRatio = aspectRatio;
+      if (!warpTargetRatio && convertToA4 && srcCanvas && srcCanvas.width && srcCanvas.height) {
+        const avgW = ((Math.hypot((corners.tr.x - corners.tl.x) * srcCanvas.width, (corners.tr.y - corners.tl.y) * srcCanvas.height) +
+          Math.hypot((corners.br.x - corners.bl.x) * srcCanvas.width, (corners.br.y - corners.bl.y) * srcCanvas.height)) / 2);
+        const avgH = ((Math.hypot((corners.bl.x - corners.tl.x) * srcCanvas.width, (corners.bl.y - corners.tl.y) * srcCanvas.height) +
+          Math.hypot((corners.br.x - corners.tr.x) * srcCanvas.width, (corners.br.y - corners.tr.y) * srcCanvas.height)) / 2);
+        const quadRatio = avgW / Math.max(1, avgH);
+        const a4Target = (avgW > avgH * 1.12) ? (297 / 210) : (210 / 297);
+        if (Math.abs(quadRatio - a4Target) / a4Target <= 0.35) {
+          warpTargetRatio = a4Target;
+        }
+      }
+      let out = perspectiveWarpCanvas(srcCanvas, corners, warpTargetRatio);
+      enhanceDocumentCanvas(out, enhanceMode);
+
+      if (convertToA4) {
+        const a4Out = convertCanvasToA4Sheet(out);
+        freeCanvas(out);
+        out = a4Out;
+      }
+      return out;
+    }
+
     async function applyCropAndProceed() {
       hideCropError();
       const c = state.crop.corners;
@@ -4894,34 +5098,14 @@
       if (applyBtn) applyBtn.disabled = true;
 
       let out = null;
-      let a4Out = null;
       try {
         clearCropPreviewCache();
         const srcCanvas = state.crop.rawCanvas || document.getElementById('cropCanvas');
-        const convertToA4 = state.crop.fromCamera &&
+        const isA4Converted = state.crop.fromCamera &&
           (!state.crop.ratioKey || state.crop.ratioKey === 'original' || state.crop.ratioKey === 'a4');
-        let warpTargetRatio = state.crop.aspectRatio;
-        if (!warpTargetRatio && convertToA4 && srcCanvas && srcCanvas.width && srcCanvas.height) {
-          const avgW = ((Math.hypot((c.tr.x - c.tl.x) * srcCanvas.width, (c.tr.y - c.tl.y) * srcCanvas.height) +
-            Math.hypot((c.br.x - c.bl.x) * srcCanvas.width, (c.br.y - c.bl.y) * srcCanvas.height)) / 2);
-          const avgH = ((Math.hypot((c.bl.x - c.tl.x) * srcCanvas.width, (c.bl.y - c.tl.y) * srcCanvas.height) +
-            Math.hypot((c.br.x - c.tr.x) * srcCanvas.width, (c.br.y - c.tr.y) * srcCanvas.height)) / 2);
-          const quadRatio = avgW / Math.max(1, avgH);
-          const a4Target = (avgW > avgH * 1.12) ? (297 / 210) : (210 / 297);
-          if (Math.abs(quadRatio - a4Target) / a4Target <= 0.35) {
-            warpTargetRatio = a4Target;
-          }
-        }
-        out = perspectiveWarpCanvas(srcCanvas, c, warpTargetRatio);
-        enhanceDocumentCanvas(out, state.crop.enhanceMode);
-
-        // Convert camera-scanned documents to standard A4 full-page size unless user picked another ratio
-        if (convertToA4) {
-          a4Out = convertCanvasToA4Sheet(out);
-          freeCanvas(out);
-          out = a4Out;
-          a4Out = null;
-        }
+        out = buildEnhancedPageCanvas(
+          srcCanvas, c, state.crop.enhanceMode, state.crop.ratioKey, state.crop.aspectRatio, state.crop.fromCamera
+        );
 
         const newBase = out.toDataURL('image/jpeg', 0.94);
         if (!isValidImageDataUrl(newBase)) {
@@ -4950,7 +5134,7 @@
           await syncExistingTemplatePagesSize();
           updateWorkspaceUI();
           openViewerById(newPage.id);
-          showToast(convertToA4 ? 'Document scanned in A4 PDF format!' : (enhanceApplied ? 'Crystal-clear document captured!' : 'Photo cropped & saved!'));
+          showToast(isA4Converted ? 'Document scanned in A4 PDF format!' : (enhanceApplied ? 'Crystal-clear document captured!' : 'Photo cropped & saved!'));
         } else {
           const page = state.pages[state.activePageIndex];
           if (page) {
@@ -4973,7 +5157,6 @@
         showCropError((err && err.message) ? err.message : 'Unable to apply crop. Please try again.');
       } finally {
         if (out) freeCanvas(out);
-        if (a4Out) freeCanvas(a4Out);
         if (applyBtn) applyBtn.disabled = false;
       }
     }
@@ -5315,7 +5498,7 @@
 
     function getExportCountKey(baseName, fmt = 'pdf') {
       const clean = sanitizeFilename(baseName).toLowerCase();
-      return `${fmt === 'zip' ? 'zip' : 'pdf'}::${clean}`;
+      return `${fmt === 'pdf' ? 'pdf' : fmt}::${clean}`;
     }
 
     function getNextExportFileName(baseName, fmt = state.exportFormat) {
@@ -5378,8 +5561,8 @@
       document.querySelectorAll('.export-fmt-btn').forEach(btn => {
         const active = btn.dataset.format === fmt;
         btn.className = active
-          ? 'export-fmt-btn p-3 rounded-xl bg-indigo-600/15 border-2 border-indigo-500 text-left transition'
-          : 'export-fmt-btn p-3 rounded-xl t-elevated border-2 text-left transition';
+          ? 'export-fmt-btn p-2.5 rounded-xl bg-indigo-600/15 border-2 border-indigo-500 text-left transition'
+          : 'export-fmt-btn p-2.5 rounded-xl t-elevated border-2 text-left transition';
       });
       document.getElementById('exportPageFitWrap').classList.toggle('hidden', fmt !== 'pdf');
       if (!exportFileNameEdited) {
@@ -5416,12 +5599,12 @@
       const turbo = document.getElementById('exportTurboToggle')?.checked;
       document.getElementById('exportPageSummary').textContent = `${count} ${count === 1 ? 'page' : 'pages'} ready`;
       const sizeLabel = state.exportPageFit === 'a4' ? 'A4 Size • ' : '';
-      document.getElementById('exportSpeedHint').textContent = state.exportFormat === 'zip'
-        ? 'Instant STORE ZIP'
-        : `${sizeLabel}${turbo ? 'Turbo Fast-Path ON' : 'Standard compression'}`;
+      document.getElementById('exportSpeedHint').textContent = state.exportFormat === 'pdf'
+        ? `${sizeLabel}${turbo ? 'Turbo Fast-Path ON' : 'Standard compression'}`
+        : `${state.exportFormat.toUpperCase()} ${count === 1 ? 'Image' : 'STORE ZIP'}`;
     }
 
-    async function preparePageForExport(page, pageIdx, qCfg, turboMode) {
+    async function preparePageForExport(page, pageIdx, qCfg, turboMode, imageMime = 'image/jpeg') {
       const decoded = await decodeImageFast(page.baseSrc);
       const origW = decoded.width;
       const origH = decoded.height;
@@ -5430,7 +5613,7 @@
       const isJpeg = page.baseSrc.startsWith('data:image/jpeg');
       const maxDim = Math.max(origW, origH);
 
-      if (turboMode && isJpeg && !hasFilters && !pnText && maxDim <= qCfg.maxDim) {
+      if (turboMode && imageMime === 'image/jpeg' && isJpeg && !hasFilters && !pnText && maxDim <= qCfg.maxDim) {
         if (decoded.close) decoded.close();
         return { imgData: page.baseSrc, width: origW, height: origH };
       }
@@ -5481,7 +5664,13 @@
         ctx.restore();
       }
 
-      return { imgData: sharedExportCanvas.toDataURL('image/jpeg', qCfg.jpeg), width: w, height: h };
+      return {
+        imgData: imageMime === 'image/png'
+          ? sharedExportCanvas.toDataURL('image/png')
+          : sharedExportCanvas.toDataURL('image/jpeg', qCfg.jpeg),
+        width: w,
+        height: h
+      };
     }
 
     async function executeExport() {
@@ -5559,33 +5748,49 @@
             showToast('PDF export cancelled');
           }
         } else {
-          if (!window.JSZip) throw new Error('JSZip library is not available.');
-          const zip = new window.JSZip();
+          const isPng = state.exportFormat === 'png';
+          const mime = isPng ? 'image/png' : 'image/jpeg';
+          const ext = isPng ? 'png' : 'jpg';
 
-          for (let i = 0; i < total; i++) {
-            if (state.operationCancelled) break;
-            updateProgressOverlay({ current: i + 1, total, subtitle: `Adding image ${i + 1}...`, pct: Math.round(((i + 1) / total) * 85) });
-            const { imgData } = await preparePageForExport(state.pages[i], i, q, turboMode);
-            zip.file(`${fileName}_page_${String(i + 1).padStart(3, '0')}.jpg`, imgData.split(',')[1], {
-              base64: true,
-              compression: 'STORE'
-            });
-            if (i % 4 === 0) await yieldToMain();
-          }
-
-          if (!state.operationCancelled) {
-            updateProgressOverlay({ subtitle: 'Packaging ZIP...', pct: 90 });
-            const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' }, meta => {
-              updateProgressOverlay({ subtitle: 'Packaging ZIP...', pct: 85 + Math.round(meta.percent * 0.15) });
-            });
+          if (total === 1) {
+            updateProgressOverlay({ current: 1, total: 1, subtitle: `Preparing ${ext.toUpperCase()} image...`, pct: 70 });
+            const { imgData } = await preparePageForExport(state.pages[0], 0, q, turboMode, mime);
+            const res = await fetch(imgData);
+            const blob = await res.blob();
             if (!state.operationCancelled) {
-              triggerBrowserDownload(blob, `${fileName}_images.zip`);
-              recordExportSaveCount(baseName, saveNum, 'zip');
-              const sec = ((performance.now() - progressStartTime) / 1000).toFixed(1);
-              showToast(`Saved ${fileName}_images.zip (${total} images in ${sec}s)`);
+              triggerBrowserDownload(blob, `${fileName}.${ext}`);
+              recordExportSaveCount(baseName, saveNum, state.exportFormat);
+              showToast(`Saved ${fileName}.${ext}`);
             }
           } else {
-            showToast('ZIP export cancelled');
+            if (!window.JSZip) throw new Error('JSZip library is not available.');
+            const zip = new window.JSZip();
+
+            for (let i = 0; i < total; i++) {
+              if (state.operationCancelled) break;
+              updateProgressOverlay({ current: i + 1, total, subtitle: `Adding ${ext.toUpperCase()} ${i + 1}...`, pct: Math.round(((i + 1) / total) * 85) });
+              const { imgData } = await preparePageForExport(state.pages[i], i, q, turboMode, mime);
+              zip.file(`${fileName}_page_${String(i + 1).padStart(3, '0')}.${ext}`, imgData.split(',')[1], {
+                base64: true,
+                compression: 'STORE'
+              });
+              if (i % 4 === 0) await yieldToMain();
+            }
+
+            if (!state.operationCancelled) {
+              updateProgressOverlay({ subtitle: 'Packaging ZIP...', pct: 90 });
+              const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' }, meta => {
+                updateProgressOverlay({ subtitle: 'Packaging ZIP...', pct: 85 + Math.round(meta.percent * 0.15) });
+              });
+              if (!state.operationCancelled) {
+                triggerBrowserDownload(blob, `${fileName}_images.zip`);
+                recordExportSaveCount(baseName, saveNum, state.exportFormat);
+                const sec = ((performance.now() - progressStartTime) / 1000).toFixed(1);
+                showToast(`Saved ${fileName}_images.zip (${total} ${ext.toUpperCase()} images in ${sec}s)`);
+              }
+            } else {
+              showToast('ZIP export cancelled');
+            }
           }
         }
       } catch (err) {

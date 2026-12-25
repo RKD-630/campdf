@@ -286,6 +286,39 @@
       height: 100vh;
       height: 100dvh;
     }
+    @keyframes cameraShellOpen {
+      0% {
+        opacity: 0;
+        transform: scale(0.95);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+    #cameraModal:not(.hidden) #cameraShell {
+      animation: cameraShellOpen 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #cameraDocOverlaySvg {
+      filter: drop-shadow(0 0 8px rgba(52, 211, 153, 0.55));
+    }
+    @keyframes cameraShutterContract {
+      0% { transform: scale(1); }
+      35% { transform: scale(1.1); }
+      70% { transform: scale(0.92); }
+      100% { transform: scale(1); }
+    }
+    .camera-shutter-btn.is-capturing-pulse {
+      animation: cameraShutterContract 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes cameraCheckPop {
+      0% { opacity: 0; transform: scale(0.55); }
+      65% { opacity: 1; transform: scale(1.12); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    .camera-check-pop {
+      animation: cameraCheckPop 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
     @media (max-width: 767px), (max-height: 619px) {
       #cameraModal {
         padding: 0;

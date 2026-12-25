@@ -912,7 +912,7 @@
             <span>Close</span>
           </button>
           <button id="cameraAutoScanBtn" type="button" onclick="toggleCameraAutoScan()"
-            class="px-2.5 py-1.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/70 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 backdrop-blur-sm transition"
+            class="px-2.5 py-1.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/70 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 backdrop-blur-md transition"
             title="Toggle Auto Document Scan" aria-pressed="true">
             <span class="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
               <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
@@ -921,6 +921,11 @@
               </svg>
             </span>
             <span>Auto</span>
+          </button>
+          <button id="cameraMultiBtn" type="button" onclick="toggleCameraMultiPage()"
+            class="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-slate-300 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 backdrop-blur-md transition"
+            title="Toggle Multi-Page Continuous Scan" aria-pressed="false">
+            <span>Multi</span>
           </button>
           <button id="cameraTorchBtn" type="button" onclick="toggleCameraTorch()"
             class="hidden px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold whitespace-nowrap shrink-0 backdrop-blur-sm transition"
@@ -979,9 +984,11 @@
             <svg id="cameraDocOverlaySvg"
               class="hidden absolute inset-0 w-full h-full pointer-events-none"
               viewBox="0 0 1000 1000" preserveAspectRatio="none">
-              <polygon id="cameraDocQuadFill" fill="rgba(34, 197, 94, 0.28)" />
-              <polygon id="cameraDocQuadOutline" fill="none" stroke="#22c55e" stroke-width="3"
+              <polygon id="cameraDocQuadFill" fill="rgba(34, 197, 94, 0.24)" />
+              <polygon id="cameraDocQuadOutline" fill="none" stroke="#22c55e" stroke-width="2.5"
                 vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+              <path id="cameraDocCornerPaths" fill="none" stroke="#6ee7b7" stroke-width="5.5"
+                stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
             </svg>
           </div>
         </div>
@@ -1046,26 +1053,39 @@
         </div>
       </div>
 
-      <!-- Bottom Translucent Scanner Hint, Drag Zoom Bar & Shutter Dock -->
+      <!-- Bottom Glassmorphic Scanner Feedback, Capture Modes & Shutter Dock -->
       <div id="cameraBottomDock"
-        class="mt-auto relative z-20 flex flex-col shrink-0 bg-gradient-to-t from-black/85 via-black/55 to-transparent">
+        class="mt-auto relative z-20 flex flex-col shrink-0 bg-gradient-to-t from-black/95 via-slate-950/75 to-transparent backdrop-blur-md border-t border-white/10">
         <div class="flex justify-center px-3 pt-2 pb-1 pointer-events-none">
           <div id="cameraScanHint"
-            class="px-3 py-1 rounded-full bg-black/65 border border-white/15 text-[11px] font-medium text-slate-100 whitespace-nowrap backdrop-blur-sm">
-            9:16 Scanner • 2× tap max focus
+            class="px-3.5 py-1 rounded-full bg-slate-950/75 border border-emerald-400/35 text-[11px] font-medium text-slate-100 whitespace-nowrap backdrop-blur-md shadow-[0_0_14px_rgba(16,185,129,0.2)] flex items-center gap-1.5">
+            <span id="cameraScanDot" class="w-1.5 h-1.5 rounded-full bg-emerald-400/70 shrink-0"></span>
+            <span id="cameraScanHintText">Position document in view</span>
           </div>
+        </div>
+
+        <!-- Smart Capture Mode Selector -->
+        <div class="px-3 pt-1 pb-0.5 flex items-center justify-center gap-1.5 overflow-x-auto camera-top-scroll">
+          <button type="button" onclick="setCameraCaptureMode('document')" data-mode="document"
+            class="camera-mode-btn shrink-0 px-2.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/70 text-emerald-200 text-[11px] font-semibold backdrop-blur-sm transition">Document</button>
+          <button type="button" onclick="setCameraCaptureMode('idcard')" data-mode="idcard"
+            class="camera-mode-btn shrink-0 px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/15 border border-white/15 text-slate-300 text-[11px] font-semibold backdrop-blur-sm transition">ID Card</button>
+          <button type="button" onclick="setCameraCaptureMode('receipt')" data-mode="receipt"
+            class="camera-mode-btn shrink-0 px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/15 border border-white/15 text-slate-300 text-[11px] font-semibold backdrop-blur-sm transition">Receipt</button>
+          <button type="button" onclick="setCameraCaptureMode('card')" data-mode="card"
+            class="camera-mode-btn shrink-0 px-2.5 py-1 rounded-full bg-white/5 hover:bg-white/15 border border-white/15 text-slate-300 text-[11px] font-semibold backdrop-blur-sm transition">Business Card</button>
         </div>
 
         <!-- Bottom Shutter Dock -->
         <div
-          class="px-4 py-3 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3 shrink-0">
+          class="px-4 py-2.5 pb-[max(1rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3 shrink-0">
           <label for="galleryImportInput" role="button" tabindex="0"
             onpointerdown="prepareGalleryInputReset()"
             onclick="closeCameraModalForGallery()"
             onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();closeCameraModalForGallery();triggerGalleryImport();}"
-            class="cursor-pointer p-3 sm:px-3 sm:py-2.5 rounded-xl bg-black/55 hover:bg-black/75 border border-white/20 text-xs font-semibold flex items-center justify-center gap-1.5 backdrop-blur-sm transition"
+            class="cursor-pointer p-3 sm:px-3 sm:py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold flex items-center justify-center gap-1.5 backdrop-blur-md transition"
             title="Select multiple images from mobile Gallery" aria-label="Gallery">
-            <svg class="w-5 h-5 sm:w-4 sm:h-4 text-indigo-400 shrink-0" viewBox="0 0 24 24" fill="none"
+            <svg class="w-5 h-5 sm:w-4 sm:h-4 text-indigo-300 shrink-0" viewBox="0 0 24 24" fill="none"
               stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
               <circle cx="9" cy="9" r="2" />
@@ -1075,7 +1095,7 @@
           </label>
 
           <button id="cameraCaptureBtn" type="button" onclick="captureCameraPhoto()"
-            class="camera-shutter-btn group relative flex items-center justify-center w-16 h-16 rounded-full border-4 border-white bg-emerald-500/25 hover:bg-emerald-500/40 active:scale-95 shadow-lg shadow-emerald-500/30 transition"
+            class="camera-shutter-btn group relative flex items-center justify-center w-16 h-16 rounded-full border-4 border-white/90 bg-emerald-500/20 hover:bg-emerald-500/35 active:scale-95 shadow-[0_0_24px_rgba(16,185,129,0.4)] transition"
             title="Capture Photo" aria-label="Capture Photo">
             <svg id="cameraAutoProgressSvg" class="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
               viewBox="0 0 64 64" aria-hidden="true">
@@ -1083,10 +1103,22 @@
               <circle id="cameraAutoProgressRing" cx="32" cy="32" r="29" fill="none" stroke="#22c55e"
                 stroke-width="4" stroke-linecap="round" stroke-dasharray="182.21" stroke-dashoffset="182.21" />
             </svg>
-            <span class="relative w-12 h-12 rounded-full bg-white group-hover:bg-emerald-400 transition"></span>
+            <span class="relative w-12 h-12 rounded-full bg-white group-hover:bg-emerald-300 transition flex items-center justify-center">
+              <span id="cameraSuccessCheck" class="hidden camera-check-pop text-emerald-600">
+                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+              </span>
+            </span>
           </button>
 
-          <div class="w-[46px] sm:w-[74px] shrink-0" aria-hidden="true"></div>
+          <div class="w-[54px] sm:w-[82px] flex justify-end shrink-0">
+            <button id="cameraDoneBatchBtn" type="button" onclick="finishCameraBatchSession()"
+              class="hidden px-2.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold shadow-lg shadow-emerald-500/30 whitespace-nowrap transition"
+              title="Finish multi-page scan and open A4 pages">
+              Done (0)
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1342,16 +1374,21 @@
 
         <div>
           <label class="block text-xs font-semibold t-text-muted mb-1.5">Export Format</label>
-          <div class="grid grid-cols-2 gap-2.5">
+          <div class="grid grid-cols-3 gap-2">
             <button type="button" onclick="setExportFormat('pdf')" data-format="pdf"
-              class="export-fmt-btn p-3 rounded-xl bg-indigo-600/15 border-2 border-indigo-500 text-left transition">
-              <div class="font-bold text-sm t-text mb-0.5">PDF File</div>
-              <div class="text-[11px] t-text-muted">Multi-page .pdf</div>
+              class="export-fmt-btn p-2.5 rounded-xl bg-indigo-600/15 border-2 border-indigo-500 text-left transition">
+              <div class="font-bold text-xs sm:text-sm t-text mb-0.5">PDF</div>
+              <div class="text-[10px] t-text-muted">A4 .pdf</div>
             </button>
-            <button type="button" onclick="setExportFormat('zip')" data-format="zip"
-              class="export-fmt-btn p-3 rounded-xl t-elevated border-2 text-left transition">
-              <div class="font-bold text-sm t-text mb-0.5">Images (ZIP)</div>
-              <div class="text-[11px] t-text-muted">Instant STORE .zip</div>
+            <button type="button" onclick="setExportFormat('jpeg')" data-format="jpeg"
+              class="export-fmt-btn p-2.5 rounded-xl t-elevated border-2 text-left transition">
+              <div class="font-bold text-xs sm:text-sm t-text mb-0.5">JPEG</div>
+              <div class="text-[10px] t-text-muted">.jpg / .zip</div>
+            </button>
+            <button type="button" onclick="setExportFormat('png')" data-format="png"
+              class="export-fmt-btn p-2.5 rounded-xl t-elevated border-2 text-left transition">
+              <div class="font-bold text-xs sm:text-sm t-text mb-0.5">PNG</div>
+              <div class="text-[10px] t-text-muted">.png / .zip</div>
             </button>
           </div>
         </div>
