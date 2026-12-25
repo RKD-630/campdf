@@ -421,8 +421,8 @@
 
     const DEFAULT_CAMERA_RATIO = 9 / 16;
     const CAMERA_PROGRESS_CIRCUMFERENCE = 2 * Math.PI * 29;
-    const CAMERA_AUTO_STEADY_MS = 1050;
-    const CAMERA_LIVE_SCAN_INTERVAL_MS = 140;
+    const CAMERA_AUTO_STEADY_MS = 850;
+    const CAMERA_LIVE_SCAN_INTERVAL_MS = 120;
     const CAMERA_CAPTURE_MODES = {
       document: { label: 'Document', ratioKey: 'original', enhanceMode: 'crystal', convertA4: true, idleHint: 'Position full page in view' },
       idcard:   { label: 'ID Card', ratioKey: 'idcard', enhanceMode: 'crystal', convertA4: false, idleHint: 'Align ID Card within frame' },
@@ -726,7 +726,7 @@
         cameraLiveSmoothedQuad = smoothed;
         cameraLiveDetectedQuad = smoothed;
 
-        if (!cameraLiveStableSince || maxDelta > 0.065) {
+        if (!cameraLiveStableSince || maxDelta > 0.085) {
           cameraLiveStableSince = now;
         }
         const elapsed = Math.max(0, now - cameraLiveStableSince);
@@ -4083,23 +4083,25 @@
 
       for (let u = uStart; u <= uEnd; u += 2) {
         let bestD = -1;
-        let bestScore = 18;
+        let bestScore = 14;
         let bestWasCleanPaper = false;
 
         for (let d = 1; d < maxDepth; d++) {
           const idx = atRay(u, d);
           const g = grad[idx];
-          if (g <= 10) continue;
+          if (g <= 7) continue;
 
           // Average outer desk strip vs inner paper margin strip to suppress desk grain and interior text
           let oR = 0, oG = 0, oB = 0, oL = 0, oCnt = 0;
-          for (let k = Math.max(0, d - 6); k <= d - 2; k++) {
+          const oStart = Math.max(0, d - 6);
+          const oEnd = Math.max(0, d - 1);
+          for (let k = oStart; k <= oEnd; k++) {
             const oi = atRay(u, k);
             oR += rS[oi]; oG += gS[oi]; oB += bS[oi]; oL += smooth[oi];
             oCnt++;
           }
           let iR = 0, iG = 0, iB = 0, iL = 0, iNoise = 0, iCnt = 0;
-          for (let k = d + 2; k <= Math.min(span - 1, d + 6); k++) {
+          for (let k = d + 1; k <= Math.min(span - 1, d + 6); k++) {
             const ii = atRay(u, k);
             iR += rS[ii]; iG += gS[ii]; iB += bS[ii]; iL += smooth[ii];
             iNoise += grad[ii];
@@ -4111,14 +4113,14 @@
           iR /= iCnt; iG /= iCnt; iB /= iCnt; iL /= iCnt; iNoise /= iCnt;
 
           const colorDiff = Math.hypot(iR - oR, iG - oG, iB - oB);
-          if (colorDiff < 15) continue;
+          if (colorDiff < 11) continue;
 
           const lumStep = iL - oL;
-          const score = g * 0.65 + colorDiff * 1.1 - iNoise * 0.5 + (lumStep > 6 ? lumStep * 0.35 : 0);
+          const score = g * 0.65 + colorDiff * 1.1 - iNoise * 0.45 + (lumStep > 4 ? lumStep * 0.35 : 0);
           if (score > bestScore) {
             bestScore = score;
             bestD = d;
-            bestWasCleanPaper = (score > 68 && lumStep > 12 && iNoise < 18);
+            bestWasCleanPaper = (score > 64 && lumStep > 10 && iNoise < 18);
           } else if (bestWasCleanPaper && d > bestD + 6) {
             break;
           }
@@ -4201,10 +4203,19 @@
         const leftPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'left');
         const rightPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'right');
 
-        const Ltop = fitLineRansac(topPts, true);
-        const Lbot = fitLineRansac(botPts, true);
-        const Lleft = fitLineRansac(leftPts, false);
-        const Lright = fitLineRansac(rightPts, false);
+        let Ltop = fitLineRansac(topPts, true);
+        let Lbot = fitLineRansac(botPts, true);
+        let Lleft = fitLineRansac(leftPts, false);
+        let Lright = fitLineRansac(rightPts, false);
+
+        // If 3 document edges are detected cleanly and 1 edge clipped off the frame, close it on that frame edge
+        const foundSides = [Ltop, Lbot, Lleft, Lright].filter(Boolean).length;
+        if (foundSides === 3) {
+          if (!Ltop) Ltop = { a: 0, b: -1, c: 1 };
+          else if (!Lbot) Lbot = { a: 0, b: -1, c: sh - 2 };
+          else if (!Lleft) Lleft = { a: -1, b: 0, c: 1 };
+          else if (!Lright) Lright = { a: -1, b: 0, c: sw - 2 };
+        }
 
         if (Ltop && Lbot && Lleft && Lright) {
           const tlPx = intersectLines(Ltop, Lleft);
@@ -4222,29 +4233,30 @@
                 bl: { x: clamp01(blPx.x / sw), y: clamp01(blPx.y / sh) }
               };
               const area = computeQuadArea(cand);
-              if (area > 0.12 && area <= 0.995 && isValidConvexQuad(cand)) {
+              if (area > 0.12 && area <= 0.996 && isValidConvexQuad(cand)) {
                 detected = cand;
               }
             }
           }
         }
 
-        // Secondary fallback: outlier-resistant foreground envelope vs outer corner background color
+        // Secondary fallback: use darkest outer corner desk background vs document foreground envelope
         if (!detected) {
           const corners = [0, sw - 1, (sh - 1) * sw, sh * sw - 1];
-          const bgL = corners.reduce((a, i) => a + smooth[i], 0) / 4;
-          const bgR = corners.reduce((a, i) => a + rS[i], 0) / 4;
-          const bgG = corners.reduce((a, i) => a + gS[i], 0) / 4;
-          const bgB = corners.reduce((a, i) => a + bS[i], 0) / 4;
+          let darkIdx = corners[0];
+          for (const ci of corners) {
+            if (smooth[ci] < smooth[darkIdx]) darkIdx = ci;
+          }
+          const bgL = smooth[darkIdx], bgR = rS[darkIdx], bgG = gS[darkIdx], bgB = bS[darkIdx];
           const cL = smooth[Math.floor(sh / 2) * sw + Math.floor(sw / 2)];
-          if (bgL < 175 || Math.abs(cL - bgL) > 28) {
+          if (bgL < 175 && Math.abs(cL - bgL) > 20) {
             const rowHits = new Int32Array(sh);
             const colHits = new Int32Array(sw);
             for (let y = 1; y < sh - 1; y++) {
               for (let x = 1; x < sw - 1; x++) {
                 const idx = y * sw + x;
                 const dC = Math.hypot(rS[idx] - bgR, gS[idx] - bgG, bS[idx] - bgB);
-                if (dC > 34 || Math.abs(smooth[idx] - bgL) > 24) {
+                if (dC > 28 || Math.abs(smooth[idx] - bgL) > 20) {
                   rowHits[y]++;
                   colHits[x]++;
                 }
@@ -4260,7 +4272,7 @@
 
             const bw = (maxX - minX) / sw;
             const bh = (maxY - minY) / sh;
-            if (bw > 0.25 && bh > 0.25 && bw <= 0.99 && bh <= 0.99) {
+            if (bw > 0.25 && bh > 0.25 && bw <= 0.995 && bh <= 0.995) {
               const cand = cornersFromRect(
                 Math.max(0.005, minX / sw),
                 Math.max(0.005, minY / sh),
@@ -4272,24 +4284,30 @@
           }
         }
 
-        // Third pass: full-page camera fallback when paper fills the viewfinder with real document text/content
+        // Third pass: responsive full-page camera fallback when indoor paper with text/content fills the frame
         if (!detected && allowFullPageFallback) {
           let lumSum = 0;
+          let minL = 255;
+          let maxL = 0;
           let count = 0;
           let edgePixels = 0;
-          const x0 = Math.floor(sw * 0.12), x1 = Math.ceil(sw * 0.88);
-          const y0 = Math.floor(sh * 0.12), y1 = Math.ceil(sh * 0.88);
+          const x0 = Math.floor(sw * 0.10), x1 = Math.ceil(sw * 0.90);
+          const y0 = Math.floor(sh * 0.10), y1 = Math.ceil(sh * 0.90);
           for (let y = y0; y < y1; y++) {
             for (let x = x0; x < x1; x++) {
               const idx = y * sw + x;
-              lumSum += lum[idx];
-              if (grad[idx] > 20) edgePixels++;
+              const l = lum[idx];
+              lumSum += l;
+              if (l < minL) minL = l;
+              if (l > maxL) maxL = l;
+              if (grad[idx] > 12) edgePixels++;
               count++;
             }
           }
           const meanLum = count ? (lumSum / count) : 0;
           const edgeRatio = count ? (edgePixels / count) : 0;
-          if (meanLum >= 140 && edgeRatio >= 0.03) {
+          const hasTextContrast = (maxL - minL) >= 34;
+          if (meanLum >= 98 && (edgeRatio >= 0.012 || (hasTextContrast && edgeRatio >= 0.006))) {
             detected = {
               tl: { x: 0.006, y: 0.006 },
               tr: { x: 0.994, y: 0.006 },
