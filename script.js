@@ -853,7 +853,7 @@
           ? 'absolute bottom-0 inset-x-0 bg-emerald-400/40 border-t-2 border-emerald-300 pointer-events-none'
           : 'absolute bottom-0 inset-x-0 bg-amber-400/35 border-t-2 border-amber-300 pointer-events-none';
       }
-      if (pctEl) pctEl.textContent = isMax ? 'Max' : isManual ? `${pct}%` : 'Auto';
+      if (pctEl) pctEl.textContent = isMax ? 'Max' : isManual ? `${pct}%` : 'Cont';
 
       const video = document.getElementById('cameraVideo');
       if (video) {
@@ -911,18 +911,24 @@
               }
             } else if (req.mode === 'tap') {
               const adv = {};
-              if (modes.includes('single-shot')) adv.focusMode = 'single-shot';
-              else if (modes.includes('continuous')) adv.focusMode = 'continuous';
+              if (modes.includes('continuous')) adv.focusMode = 'continuous';
+              else if (modes.includes('single-shot')) adv.focusMode = 'single-shot';
               if (poi) adv.pointsOfInterest = poi;
               if (Object.keys(adv).length) {
                 await track.applyConstraints({ advanced: [adv] });
               }
             } else if (req.mode === 'max') {
-              // Force optical lens AF re-sweep & lock on target point for maximum clarity
+              // Force optical lens AF re-sweep, then keep continuous AF active for clear full-page tracking
               if (modes.includes('single-shot')) {
                 const adv = { focusMode: 'single-shot' };
                 if (poi) adv.pointsOfInterest = poi;
-                await track.applyConstraints({ advanced: [adv] });
+                await track.applyConstraints({ advanced: [adv] }).catch(() => {});
+                if (modes.includes('continuous')) {
+                  await new Promise(r => setTimeout(r, 120));
+                  const contAdv = { focusMode: 'continuous' };
+                  if (poi) contAdv.pointsOfInterest = poi;
+                  await track.applyConstraints({ advanced: [contAdv] });
+                }
               } else if (modes.includes('continuous')) {
                 const fd = caps?.focusDistance;
                 if (modes.includes('manual') && fd && typeof fd.min === 'number' && typeof fd.max === 'number' && fd.max > fd.min) {
@@ -983,7 +989,29 @@
         cameraFocusHwPending = { mode: 'auto' };
         flushPendingHardwareCameraFocus();
       }
-      flashCameraScanHint('Auto Focus Active', 1200);
+      flashCameraScanHint('Continuous Focus Active', 1200);
+    }
+
+    function applyContinuousCameraFocus(track) {
+      if (!track || typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function') return;
+      try {
+        const caps = track.getCapabilities();
+        const adv = {};
+        if (Array.isArray(caps?.focusMode) && caps.focusMode.includes('continuous')) {
+          adv.focusMode = 'continuous';
+        } else if (Array.isArray(caps?.focusMode) && caps.focusMode.includes('single-shot')) {
+          adv.focusMode = 'single-shot';
+        }
+        if (Array.isArray(caps?.exposureMode) && caps.exposureMode.includes('continuous')) {
+          adv.exposureMode = 'continuous';
+        }
+        if (Array.isArray(caps?.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
+          adv.whiteBalanceMode = 'continuous';
+        }
+        if (Object.keys(adv).length) {
+          track.applyConstraints({ advanced: [adv] }).catch(() => {});
+        }
+      } catch (_) {}
     }
 
     function triggerCameraTapFocus(clientX, clientY) {
@@ -1254,6 +1282,7 @@
         if (!track || track.readyState !== 'live') {
           startCameraStream();
         } else {
+          if (state.cameraFocusMode === 'auto') applyContinuousCameraFocus(track);
           syncCameraIfOpen();
         }
       });
@@ -1334,6 +1363,8 @@
     async function openCameraModal() {
       resetAppViewportZoom();
       state.cameraTorchOn = false;
+      state.cameraAutoScan = true;
+      state.cameraCaptureMode = 'document';
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
       state.cameraFocusHwSupported = false;
@@ -1425,11 +1456,15 @@
       }
 
       state.cameraFacing = 'environment';
+      state.cameraAutoScan = true;
+      state.cameraCaptureMode = 'document';
+      state.cameraFocusMode = 'auto';
+      state.cameraFocusLevel = 0.5;
       const isPortrait = window.innerHeight >= window.innerWidth;
-      // Prefer full 4:3 sensor field-of-view (avoids mobile 16:9 ISP video zoom crop)
+      // High-res 4:3 sensor stream keeps small document text sharp & uncropped in portrait
       const prefRatio = isPortrait ? (3 / 4) : (4 / 3);
-      const prefW = isPortrait ? 1200 : 1600;
-      const prefH = isPortrait ? 1600 : 1200;
+      const prefW = isPortrait ? 1440 : 1920;
+      const prefH = isPortrait ? 1920 : 1440;
 
       // Mobile-compatible rear camera constraints cascade (auto-adapts to device sensor & WebViews)
       const attempts = [
@@ -1514,15 +1549,10 @@
             state.cameraFocusHwSupported = Boolean(
               caps.focusMode.includes('manual') && fd && typeof fd.min === 'number' && typeof fd.max === 'number' && fd.max > fd.min
             );
-            if (state.cameraFocusMode === 'auto' && caps.focusMode.includes('continuous')) {
-              track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-            }
           }
-          if (caps && Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
-            track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] }).catch(() => {});
-          }
-          if (caps && Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
-            track.applyConstraints({ advanced: [{ whiteBalanceMode: 'continuous' }] }).catch(() => {});
+          // Always engage continuous focus + continuous exposure/WB for crisp live document readability
+          if (state.cameraFocusMode === 'auto') {
+            applyContinuousCameraFocus(track);
           }
           // Reset hardware camera zoom to normal wide 1x view so sensor never opens zoomed in
           if (caps && caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
@@ -1764,6 +1794,7 @@
 
           await new Promise(r => setTimeout(r, 260));
           if (myReqId !== cameraStreamReqId || (modal && modal.classList.contains('hidden'))) return;
+          if (state.cameraFocusMode === 'auto') applyContinuousCameraFocus(activeTrack);
           resetCameraLiveDocScan(false);
           startCameraLiveDocScan();
           flashCameraScanHint(`Added Page ${cameraBatchCount} • Scan next`, 1400);
