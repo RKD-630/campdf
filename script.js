@@ -442,6 +442,8 @@
     let cameraLiveStableSince = 0;
     let cameraLiveMissStreak = 0;
     let cameraAutoCaptured = false;
+    let cameraLastAutoTextFocusAt = 0;
+    let cameraLastTextPoi = null;
 
     function triggerHapticFeedback(pattern = 22) {
       try {
@@ -645,10 +647,118 @@
       cameraLiveStableSince = 0;
       cameraLiveMissStreak = 0;
       cameraAutoCaptured = false;
+      cameraLastAutoTextFocusAt = 0;
+      cameraLastTextPoi = null;
       updateCameraLiveDocOverlay(null, 0);
       if (clearCanvas && cameraLiveScanCanvas) {
         freeCanvas(cameraLiveScanCanvas);
         cameraLiveScanCanvas = null;
+      }
+    }
+
+    function findTextFocusAnchor(sampleCanvas, quad) {
+      const centerFallback = quad ? {
+        nx: Math.max(0.1, Math.min(0.9, (quad.tl.x + quad.tr.x + quad.br.x + quad.bl.x) / 4)),
+        ny: Math.max(0.1, Math.min(0.9, (quad.tl.y + quad.tr.y + quad.br.y + quad.bl.y) / 4)),
+        hasText: false
+      } : { nx: 0.5, ny: 0.5, hasText: false };
+
+      if (!sampleCanvas || !sampleCanvas.width || !sampleCanvas.height || !quad) return centerFallback;
+      const sctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+      if (!sctx) return centerFallback;
+
+      const sw = sampleCanvas.width;
+      const sh = sampleCanvas.height;
+      let data;
+      try {
+        data = sctx.getImageData(0, 0, sw, sh).data;
+      } catch (_) {
+        return centerFallback;
+      }
+
+      // Compute inner bounding region shrunk 10% inward so outer paper borders aren't treated as text
+      const minX = Math.max(0.08, Math.min(quad.tl.x, quad.bl.x));
+      const maxX = Math.min(0.92, Math.max(quad.tr.x, quad.br.x));
+      const minY = Math.max(0.08, Math.min(quad.tl.y, quad.tr.y));
+      const maxY = Math.min(0.92, Math.max(quad.bl.y, quad.br.y));
+      const padX = (maxX - minX) * 0.1;
+      const padY = (maxY - minY) * 0.1;
+      const x0 = Math.max(2, Math.floor((minX + padX) * sw));
+      const x1 = Math.min(sw - 3, Math.ceil((maxX - padX) * sw));
+      const y0 = Math.max(2, Math.floor((minY + padY) * sh));
+      const y1 = Math.min(sh - 3, Math.ceil((maxY - padY) * sh));
+      if (x1 - x0 < 12 || y1 - y0 < 12) return centerFallback;
+
+      // Score 3x3 cells inside the page for sharp printed ink strokes on bright paper
+      const cols = 3, rows = 3;
+      const cellW = Math.max(1, (x1 - x0) / cols);
+      const cellH = Math.max(1, (y1 - y0) / rows);
+      const cellScores = new Float32Array(cols * rows);
+      const lumAt = (px, py) => {
+        const idx = (py * sw + px) * 4;
+        return 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      };
+
+      for (let y = y0; y < y1; y += 2) {
+        const ry = Math.min(rows - 1, Math.floor((y - y0) / cellH));
+        for (let x = x0; x < x1; x += 2) {
+          const lC = lumAt(x, y);
+          const lR = lumAt(x + 1, y);
+          const lD = lumAt(x, y + 1);
+          const stroke = Math.abs(lC - lR) + Math.abs(lC - lD);
+          if (stroke > 26 && Math.max(lC, lR, lD) > 95) {
+            const cx = Math.min(cols - 1, Math.floor((x - x0) / cellW));
+            cellScores[ry * cols + cx] += stroke;
+          }
+        }
+      }
+
+      let bestIdx = -1;
+      let bestScore = 0;
+      for (let i = 0; i < cellScores.length; i++) {
+        if (cellScores[i] > bestScore) {
+          bestScore = cellScores[i];
+          bestIdx = i;
+        }
+      }
+
+      if (bestIdx < 0 || bestScore < 420) return centerFallback;
+      const bx = bestIdx % cols;
+      const by = Math.floor(bestIdx / cols);
+      return {
+        nx: Math.max(0.08, Math.min(0.92, (x0 + (bx + 0.5) * cellW) / sw)),
+        ny: Math.max(0.08, Math.min(0.92, (y0 + (by + 0.5) * cellH) / sh)),
+        hasText: true
+      };
+    }
+
+    function autoFocusOnDetectedText(video, cropRect, quad, targetBox, isFreshDoc) {
+      if (state.cameraFocusMode !== 'auto' || !state.cameraStream || !video || !video.videoWidth || !video.videoHeight) return;
+      const track = state.cameraStream.getVideoTracks()[0];
+      if (!track) return;
+
+      const anchor = findTextFocusAnchor(cameraLiveScanCanvas, quad);
+      const vidPoiX = Math.max(0.05, Math.min(0.95, (cropRect.sx + anchor.nx * cropRect.sw) / video.videoWidth));
+      const vidPoiY = Math.max(0.05, Math.min(0.95, (cropRect.sy + anchor.ny * cropRect.sh) / video.videoHeight));
+
+      const now = performance.now();
+      const movedDist = cameraLastTextPoi
+        ? Math.hypot(vidPoiX - cameraLastTextPoi.x, vidPoiY - cameraLastTextPoi.y)
+        : 1;
+      if (!isFreshDoc && movedDist < 0.09 && (now - cameraLastAutoTextFocusAt) < 950) {
+        return;
+      }
+
+      cameraLastAutoTextFocusAt = now;
+      cameraLastTextPoi = { x: vidPoiX, y: vidPoiY };
+      applyContinuousCameraFocus(track, vidPoiX, vidPoiY);
+
+      if (isFreshDoc && anchor.hasText) {
+        const bRect = targetBox && targetBox.getBoundingClientRect();
+        if (bRect && bRect.width > 20 && bRect.height > 20) {
+          pulseCameraFocusReticle(bRect.left + anchor.nx * bRect.width, bRect.top + anchor.ny * bRect.height, false);
+        }
+        flashCameraScanHint('Focusing on text...', 650);
       }
     }
 
@@ -725,6 +835,8 @@
 
         cameraLiveSmoothedQuad = smoothed;
         cameraLiveDetectedQuad = smoothed;
+
+        autoFocusOnDetectedText(video, cropRect, smoothed, targetEl, !prev);
 
         if (!cameraLiveStableSince || maxDelta > 0.065) {
           cameraLiveStableSince = now;
@@ -992,7 +1104,7 @@
       flashCameraScanHint('Continuous Focus Active', 1200);
     }
 
-    function applyContinuousCameraFocus(track) {
+    function applyContinuousCameraFocus(track, poiX = null, poiY = null) {
       if (!track || typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function') return;
       try {
         const caps = track.getCapabilities();
@@ -1001,6 +1113,9 @@
           adv.focusMode = 'continuous';
         } else if (Array.isArray(caps?.focusMode) && caps.focusMode.includes('single-shot')) {
           adv.focusMode = 'single-shot';
+        }
+        if (caps?.pointsOfInterest && typeof poiX === 'number' && typeof poiY === 'number') {
+          adv.pointsOfInterest = [{ x: Math.max(0.05, Math.min(0.95, poiX)), y: Math.max(0.05, Math.min(0.95, poiY)) }];
         }
         if (Array.isArray(caps?.exposureMode) && caps.exposureMode.includes('continuous')) {
           adv.exposureMode = 'continuous';
