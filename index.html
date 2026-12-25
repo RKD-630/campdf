@@ -935,54 +935,57 @@
         </div>
       </div>
 
-      <!-- Uncropped Live Camera Stream + Scanner Alignment Stage -->
+      <!-- Centered Exact 9:16 Portrait Preview Container (Black Space Outside When Screen Differs) -->
       <div id="cameraViewportWrap"
         class="relative flex-1 min-h-0 w-full bg-black overflow-hidden flex items-center justify-center">
-        <video id="cameraVideo" autoplay="" playsinline="" webkit-playsinline="" muted=""
-          class="w-full h-full object-contain"></video>
+        <div id="cameraPreviewFrame"
+          class="camera-preview-9x16 relative bg-black overflow-hidden flex items-center justify-center">
+          <video id="cameraVideo" autoplay="" playsinline="" webkit-playsinline="" muted=""
+            class="camera-video-9x16 w-full h-full object-cover block"></video>
 
-        <!-- Scanner Light & Live Document Alignment Area matched 1:1 to uncropped frame -->
-        <div id="cameraScannerStage" class="absolute inset-1 sm:inset-2 z-10 pointer-events-none flex items-center justify-center">
-          <div id="cameraScannerBox" class="relative w-full h-full rounded-2xl overflow-hidden transition-all duration-150">
-            <!-- 4 Glowing Corner Scanner Brackets -->
-            <span
-              class="absolute top-0 left-0 w-7 h-7 border-t-[3px] border-l-[3px] border-emerald-400 rounded-tl-xl"></span>
-            <span
-              class="absolute top-0 right-0 w-7 h-7 border-t-[3px] border-r-[3px] border-emerald-400 rounded-tr-xl"></span>
-            <span
-              class="absolute bottom-0 left-0 w-7 h-7 border-b-[3px] border-l-[3px] border-emerald-400 rounded-bl-xl"></span>
-            <span
-              class="absolute bottom-0 right-0 w-7 h-7 border-b-[3px] border-r-[3px] border-emerald-400 rounded-br-xl"></span>
+          <!-- Scanner Light & Live Document Alignment Area locked 1:1 to 9:16 Preview -->
+          <div id="cameraScannerStage" class="absolute inset-0 z-10 pointer-events-none flex items-center justify-center p-1">
+            <div id="cameraScannerBox" class="relative w-full h-full rounded-2xl overflow-hidden">
+              <!-- 4 Glowing Corner Scanner Brackets -->
+              <span
+                class="absolute top-0 left-0 w-7 h-7 border-t-[3px] border-l-[3px] border-emerald-400 rounded-tl-xl"></span>
+              <span
+                class="absolute top-0 right-0 w-7 h-7 border-t-[3px] border-r-[3px] border-emerald-400 rounded-tr-xl"></span>
+              <span
+                class="absolute bottom-0 left-0 w-7 h-7 border-b-[3px] border-l-[3px] border-emerald-400 rounded-bl-xl"></span>
+              <span
+                class="absolute bottom-0 right-0 w-7 h-7 border-b-[3px] border-r-[3px] border-emerald-400 rounded-br-xl"></span>
 
-            <!-- Optional 3x3 Alignment Grid -->
-            <div id="cameraGridOverlay"
-              class="hidden absolute inset-0 rounded-2xl border border-white/20 grid grid-cols-3 grid-rows-3">
-              <div class="border-r border-b border-white/10"></div>
-              <div class="border-r border-b border-white/10"></div>
-              <div class="border-b border-white/10"></div>
-              <div class="border-r border-b border-white/10"></div>
-              <div class="border-r border-b border-white/10"></div>
-              <div class="border-b border-white/10"></div>
-              <div class="border-r border-white/10"></div>
-              <div class="border-r border-white/10"></div>
-              <div></div>
+              <!-- Optional 3x3 Alignment Grid -->
+              <div id="cameraGridOverlay"
+                class="hidden absolute inset-0 rounded-2xl border border-white/20 grid grid-cols-3 grid-rows-3">
+                <div class="border-r border-b border-white/10"></div>
+                <div class="border-r border-b border-white/10"></div>
+                <div class="border-b border-white/10"></div>
+                <div class="border-r border-b border-white/10"></div>
+                <div class="border-r border-b border-white/10"></div>
+                <div class="border-b border-white/10"></div>
+                <div class="border-r border-white/10"></div>
+                <div class="border-r border-white/10"></div>
+                <div></div>
+              </div>
+
+              <!-- Animated Scanner Light Sweeping Up & Down -->
+              <div id="cameraScannerBeam" class="camera-scanner-beam"></div>
+
+              <!-- Capture Shutter Flash Overlay -->
+              <div id="cameraCaptureFlash"
+                class="hidden absolute inset-0 bg-emerald-300/25 border-2 border-emerald-300 rounded-2xl"></div>
+
+              <!-- Live Document Quadrilateral Detection Overlay -->
+              <svg id="cameraDocOverlaySvg"
+                class="hidden absolute inset-0 w-full h-full pointer-events-none"
+                viewBox="0 0 1000 1000" preserveAspectRatio="none">
+                <polygon id="cameraDocQuadFill" fill="rgba(34, 197, 94, 0.28)" />
+                <polygon id="cameraDocQuadOutline" fill="none" stroke="#22c55e" stroke-width="3"
+                  vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+              </svg>
             </div>
-
-            <!-- Animated Scanner Light Sweeping Up & Down -->
-            <div id="cameraScannerBeam" class="camera-scanner-beam"></div>
-
-            <!-- Capture Shutter Flash Overlay -->
-            <div id="cameraCaptureFlash"
-              class="hidden absolute inset-0 bg-emerald-300/25 border-2 border-emerald-300 rounded-2xl"></div>
-
-            <!-- Live Document Quadrilateral Detection Overlay -->
-            <svg id="cameraDocOverlaySvg"
-              class="hidden absolute inset-0 w-full h-full pointer-events-none"
-              viewBox="0 0 1000 1000" preserveAspectRatio="none">
-              <polygon id="cameraDocQuadFill" fill="rgba(34, 197, 94, 0.28)" />
-              <polygon id="cameraDocQuadOutline" fill="none" stroke="#22c55e" stroke-width="3"
-                vector-effect="non-scaling-stroke" stroke-linejoin="round" />
-            </svg>
           </div>
         </div>
       </div>
