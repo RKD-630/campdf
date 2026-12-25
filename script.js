@@ -950,33 +950,39 @@
 
     function syncCameraScannerLayout() {
       const shell = document.getElementById('cameraShell');
-      const wrap = document.getElementById('cameraViewportWrap');
-      const frame = document.getElementById('cameraPreviewFrame');
       const stage = document.getElementById('cameraScannerStage');
       const box = document.getElementById('cameraScannerBox');
+      const video = document.getElementById('cameraVideo');
       if (shell) {
         const isDesktopViewport = window.innerWidth >= 768 && window.innerHeight >= 620;
         shell.style.aspectRatio = isDesktopViewport ? '9 / 16' : '';
-      }
-      if (wrap && frame) {
-        const wRect = wrap.getBoundingClientRect();
-        if (wRect.width > 0 && wRect.height > 0) {
-          // Fit largest centered exact 9:16 portrait preview; extra screen area stays black
-          const frameW = Math.min(wRect.width, wRect.height * DEFAULT_CAMERA_RATIO);
-          const frameH = Math.min(wRect.height, frameW / DEFAULT_CAMERA_RATIO);
-          frame.style.width = `${Math.max(45, Math.floor(frameW))}px`;
-          frame.style.height = `${Math.max(80, Math.floor(frameH))}px`;
-        } else {
-          frame.style.width = '100%';
-          frame.style.height = '100%';
-        }
       }
       if (stage && box) {
         stage.style.top = '';
         stage.style.bottom = '';
         box.style.boxShadow = '';
-        box.style.width = '100%';
-        box.style.height = '100%';
+        const sRect = stage.getBoundingClientRect();
+        if (sRect.width > 0 && sRect.height > 0) {
+          let boxW = sRect.width;
+          let boxH = sRect.height;
+          if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+            const vRect = video.getBoundingClientRect();
+            const fitW = vRect.width > 0 ? vRect.width : sRect.width;
+            const fitH = vRect.height > 0 ? vRect.height : sRect.height;
+            const scale = Math.min(fitW / video.videoWidth, fitH / video.videoHeight);
+            boxW = Math.min(sRect.width, video.videoWidth * scale);
+            boxH = Math.min(sRect.height, video.videoHeight * scale);
+          } else {
+            const natRatio = 3 / 4;
+            boxW = Math.min(sRect.width, sRect.height * natRatio);
+            boxH = Math.min(sRect.height, boxW / natRatio);
+          }
+          box.style.width = `${Math.max(40, Math.round(boxW))}px`;
+          box.style.height = `${Math.max(40, Math.round(boxH))}px`;
+        } else {
+          box.style.width = '100%';
+          box.style.height = '100%';
+        }
       }
       resetCameraScanHint();
     }
@@ -1144,12 +1150,6 @@
       });
       window.addEventListener('focus', resetAppViewportZoom);
       window.addEventListener('pageshow', resetAppViewportZoom);
-      window.addEventListener('pagehide', stopCameraStream);
-      window.addEventListener('beforeunload', stopCameraStream);
-      const wrapEl = document.getElementById('cameraViewportWrap');
-      if (wrapEl && typeof ResizeObserver === 'function') {
-        new ResizeObserver(syncCameraIfOpen).observe(wrapEl);
-      }
     }
 
     function initCameraTopBarDrag() {
@@ -1313,12 +1313,18 @@
       }
 
       state.cameraFacing = 'environment';
-      // Android WebView rear-camera cascade with exact/ideal 9:16 portrait hints and fallbacks
+      const isPortrait = window.innerHeight >= window.innerWidth;
+      // Prefer full 4:3 sensor field-of-view (avoids mobile 16:9 ISP video zoom crop)
+      const prefRatio = isPortrait ? (3 / 4) : (4 / 3);
+      const prefW = isPortrait ? 1200 : 1600;
+      const prefH = isPortrait ? 1600 : 1200;
+
+      // Mobile-compatible rear camera constraints cascade (auto-adapts to device sensor & WebViews)
       const attempts = [
-        { video: { facingMode: { exact: 'environment' }, aspectRatio: { ideal: DEFAULT_CAMERA_RATIO }, width: { ideal: 1080 }, height: { ideal: 1920 } }, audio: false },
-        { video: { facingMode: { ideal: 'environment' }, aspectRatio: { ideal: DEFAULT_CAMERA_RATIO }, width: { ideal: 1080 }, height: { ideal: 1920 } }, audio: false },
-        { video: { facingMode: { exact: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+        { video: { facingMode: { exact: 'environment' }, aspectRatio: { ideal: prefRatio }, width: { ideal: prefW }, height: { ideal: prefH } }, audio: false },
+        { video: { facingMode: { ideal: 'environment' }, aspectRatio: { ideal: prefRatio }, width: { ideal: prefW }, height: { ideal: prefH } }, audio: false },
         { video: { facingMode: { exact: 'environment' } }, audio: false },
+        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false },
         { video: { facingMode: { ideal: 'environment' } }, audio: false },
         { video: true, audio: false }
       ];
@@ -1477,43 +1483,13 @@
       }, 80);
     }
 
-    function encodeCameraCropCanvas(drawable, sx, sy, sw, sh, focusFilter = '', enforceRatio = DEFAULT_CAMERA_RATIO) {
-      const targetRatio = (enforceRatio && enforceRatio > 0.1) ? enforceRatio : (sw / Math.max(1, sh));
-      // Center-trim source rect so sw/sh matches exact targetRatio (zero stretching or distortion)
-      let cropW = sw;
-      let cropH = sh;
-      let cropX = sx;
-      let cropY = sy;
-      if (Math.abs((sw / Math.max(1, sh)) - targetRatio) > 0.0005) {
-        if (sw / Math.max(1, sh) > targetRatio) {
-          cropW = sh * targetRatio;
-          cropX = sx + (sw - cropW) / 2;
-        } else {
-          cropH = sw / targetRatio;
-          cropY = sy + (sh - cropH) / 2;
-        }
-      }
-
+    function encodeCameraCropCanvas(drawable, sx, sy, sw, sh, focusFilter = '') {
       const maxDim = 1920;
-      const scale = Math.min(1, maxDim / Math.max(cropW, cropH, 1));
-      const outH = Math.max(16, Math.round(cropH * scale));
-      const outW = Math.max(9, Math.round(outH * targetRatio));
-      // Adjust source rect fractionally to exact outW/outH ratio
-      const finalRatio = outW / outH;
-      if (cropW / Math.max(1, cropH) > finalRatio) {
-        const adjW = cropH * finalRatio;
-        cropX += (cropW - adjW) / 2;
-        cropW = adjW;
-      } else {
-        const adjH = cropW / finalRatio;
-        cropY += (cropH - adjH) / 2;
-        cropH = adjH;
-      }
-
+      const scale = Math.min(1, maxDim / Math.max(sw, sh, 1));
       const c = document.createElement('canvas');
       try {
-        c.width = outW;
-        c.height = outH;
+        c.width = Math.max(1, Math.round(sw * scale));
+        c.height = Math.max(1, Math.round(sh * scale));
         const ctx = c.getContext('2d');
         if (!ctx) {
           throw new Error('Unable to allocate camera capture buffer.');
@@ -1521,7 +1497,7 @@
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         if (focusFilter) ctx.filter = focusFilter;
-        ctx.drawImage(drawable, cropX, cropY, cropW, cropH, 0, 0, outW, outH);
+        ctx.drawImage(drawable, sx, sy, sw, sh, 0, 0, c.width, c.height);
         ctx.filter = 'none';
         const url = c.toDataURL('image/jpeg', 0.94);
         if (!isValidImageDataUrl(url)) {
@@ -1556,10 +1532,10 @@
         const interW = interRight - interLeft;
         const interH = interBottom - interTop;
         if (interW > 16 && interH > 16) {
-          const sx = Math.max(0, ((interLeft - renderLeft) / renderW) * vw);
-          const sy = Math.max(0, ((interTop - renderTop) / renderH) * vh);
-          const sw = Math.min(vw - sx, Math.max(1, (interW / renderW) * vw));
-          const sh = Math.min(vh - sy, Math.max(1, (interH / renderH) * vh));
+          const sx = Math.max(0, Math.round(((interLeft - renderLeft) / renderW) * vw));
+          const sy = Math.max(0, Math.round(((interTop - renderTop) / renderH) * vh));
+          const sw = Math.min(vw - sx, Math.max(1, Math.round((interW / renderW) * vw)));
+          const sh = Math.min(vh - sy, Math.max(1, Math.round((interH / renderH) * vh)));
           return { sx, sy, sw, sh };
         }
       }
@@ -1574,17 +1550,17 @@
           coverH = vw / viewRatio;
         }
       }
-      const sw = Math.min(vw, Math.max(1, coverW));
-      const sh = Math.min(vh, Math.max(1, coverH));
-      const sx = Math.max(0, (vw - sw) / 2);
-      const sy = Math.max(0, (vh - sh) / 2);
+      const sw = Math.min(vw, Math.max(1, Math.round(coverW)));
+      const sh = Math.min(vh, Math.max(1, Math.round(coverH)));
+      const sx = Math.max(0, Math.round((vw - sw) / 2));
+      const sy = Math.max(0, Math.round((vh - sh) / 2));
       return { sx, sy, sw, sh };
     }
 
     function captureVisibleScannerRegion(video, box, viewRatio, focusFilter = '') {
       const cropRect = getCameraVisibleCropRect(video, box, viewRatio);
       if (!cropRect) throw new Error('Camera frame is not available.');
-      return encodeCameraCropCanvas(video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, focusFilter, DEFAULT_CAMERA_RATIO);
+      return encodeCameraCropCanvas(video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, focusFilter);
     }
 
     async function captureCameraPhoto(presetCorners = null) {
