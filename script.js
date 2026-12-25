@@ -54,10 +54,9 @@
       editingTemplatePageId: null,
       cameraStream: null,
       cameraFacing: 'environment',
+      cameraAutoScan: true,
       cameraTorchOn: false,
       cameraGridVisible: false,
-      cameraZoom: 1.0,
-      cameraDigitalZoom: 1.0,
       cameraFocusMode: 'auto',
       cameraFocusLevel: 0.5,
       cameraFocusHwSupported: false,
@@ -199,6 +198,7 @@
     let toastTimer = null;
     function showToast(msg) {
       const toast = document.getElementById('toast');
+      const msgEl = document.getElementById('toastMsg');
       if (!state.notificationsEnabled) {
         clearTimeout(toastTimer);
         if (toast) {
@@ -207,7 +207,8 @@
         }
         return;
       }
-      document.getElementById('toastMsg').textContent = msg;
+      if (!toast || !msgEl) return;
+      msgEl.textContent = msg;
       toast.classList.remove('hidden');
       toast.classList.add('flex');
       clearTimeout(toastTimer);
@@ -416,21 +417,28 @@
       });
     }
 
-    const MIN_CAMERA_ZOOM = 0.05;
-    const MAX_CAMERA_ZOOM = 3.0;
-    const DEFAULT_CAMERA_ZOOM = 1.0;
-    const CAMERA_ZOOM_STEPS = [1.0, 1.5, 2.0, 3.0, 0.05, 0.25, 0.6, 0.9];
-    let cameraZoomHwBusy = false;
-    let cameraZoomHwPending = null;
-    let cameraZoomSuppressClick = false;
+    const DEFAULT_CAMERA_RATIO = 9 / 16;
+    const CAMERA_PROGRESS_CIRCUMFERENCE = 2 * Math.PI * 29;
+    const CAMERA_AUTO_STEADY_MS = 1050;
+    const CAMERA_LIVE_SCAN_INTERVAL_MS = 140;
     let cameraFocusHwBusy = false;
     let cameraFocusHwPending = null;
     let cameraFocusReticleTimer = null;
     let cameraFocusMaxSettleTimer = null;
     let cameraScanHintTimer = null;
+    let cameraLiveScanTimer = null;
+    let cameraLiveScanCanvas = null;
+    let cameraLiveDetectedQuad = null;
+    let cameraLiveSmoothedQuad = null;
+    let cameraLiveStableSince = 0;
+    let cameraLiveMissStreak = 0;
+    let cameraAutoCaptured = false;
 
     function getCameraIdleHint() {
-      return 'Full Screen Scanner • 2× tap max focus';
+      if (cameraLiveDetectedQuad) {
+        return state.cameraAutoScan ? 'Document found. Remain steady.' : 'Document found. Tap shutter.';
+      }
+      return state.cameraAutoScan ? 'Position document in view' : '9:16 Scanner • 2× tap max focus';
     }
 
     function resetCameraScanHint() {
@@ -449,6 +457,189 @@
         cameraScanHintTimer = null;
         if (!isCapturingCamera) hintEl.textContent = getCameraIdleHint();
       }, ms);
+    }
+
+    function syncCameraAutoScanUI() {
+      const btn = document.getElementById('cameraAutoScanBtn');
+      if (btn) {
+        btn.setAttribute('aria-pressed', state.cameraAutoScan ? 'true' : 'false');
+        btn.className = state.cameraAutoScan
+          ? 'px-2.5 py-1.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/70 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 backdrop-blur-sm transition'
+          : 'px-2.5 py-1.5 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-slate-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 backdrop-blur-sm transition';
+        const dot = btn.firstElementChild;
+        if (dot) {
+          dot.className = state.cameraAutoScan
+            ? 'w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0'
+            : 'w-4 h-4 rounded-full bg-slate-600 text-slate-200 flex items-center justify-center shrink-0';
+        }
+      }
+      if (!state.cameraAutoScan) {
+        cameraLiveStableSince = 0;
+        setCameraAutoProgressRing(0);
+      }
+      if (!cameraScanHintTimer && !isCapturingCamera) {
+        resetCameraScanHint();
+      }
+    }
+
+    function toggleCameraAutoScan() {
+      state.cameraAutoScan = !state.cameraAutoScan;
+      cameraLiveStableSince = 0;
+      syncCameraAutoScanUI();
+      flashCameraScanHint(state.cameraAutoScan ? 'Auto scan on' : 'Manual capture only', 1000);
+    }
+
+    function setCameraAutoProgressRing(progress) {
+      const ring = document.getElementById('cameraAutoProgressRing');
+      if (!ring) return;
+      const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+      const offset = CAMERA_PROGRESS_CIRCUMFERENCE * (1 - clamped);
+      ring.style.strokeDashoffset = offset.toFixed(2);
+    }
+
+    function updateCameraLiveDocOverlay(quad, progress = 0) {
+      const svg = document.getElementById('cameraDocOverlaySvg');
+      const fillPoly = document.getElementById('cameraDocQuadFill');
+      const linePoly = document.getElementById('cameraDocQuadOutline');
+      if (svg && fillPoly && linePoly) {
+        if (quad && isValidConvexQuad(quad)) {
+          const pts = [quad.tl, quad.tr, quad.br, quad.bl]
+            .map(p => `${(p.x * 1000).toFixed(1)},${(p.y * 1000).toFixed(1)}`)
+            .join(' ');
+          fillPoly.setAttribute('points', pts);
+          linePoly.setAttribute('points', pts);
+          svg.classList.remove('hidden');
+        } else {
+          svg.classList.add('hidden');
+          fillPoly.removeAttribute('points');
+          linePoly.removeAttribute('points');
+        }
+      }
+      setCameraAutoProgressRing(state.cameraAutoScan ? progress : 0);
+      const hintEl = document.getElementById('cameraScanHint');
+      if (hintEl && !cameraScanHintTimer && !isCapturingCamera) {
+        hintEl.textContent = getCameraIdleHint();
+      }
+    }
+
+    function resetCameraLiveDocScan(clearCanvas = false) {
+      clearTimeout(cameraLiveScanTimer);
+      cameraLiveScanTimer = null;
+      cameraLiveDetectedQuad = null;
+      cameraLiveSmoothedQuad = null;
+      cameraLiveStableSince = 0;
+      cameraLiveMissStreak = 0;
+      cameraAutoCaptured = false;
+      updateCameraLiveDocOverlay(null, 0);
+      if (clearCanvas && cameraLiveScanCanvas) {
+        freeCanvas(cameraLiveScanCanvas);
+        cameraLiveScanCanvas = null;
+      }
+    }
+
+    function scheduleNextCameraLiveScan() {
+      clearTimeout(cameraLiveScanTimer);
+      cameraLiveScanTimer = null;
+      const modal = document.getElementById('cameraModal');
+      if (!modal || modal.classList.contains('hidden') || !state.cameraStream || isStoppingCameraStream) {
+        return;
+      }
+      cameraLiveScanTimer = setTimeout(runCameraLiveDocScanTick, CAMERA_LIVE_SCAN_INTERVAL_MS);
+    }
+
+    function startCameraLiveDocScan() {
+      resetCameraLiveDocScan(false);
+      scheduleNextCameraLiveScan();
+    }
+
+    function isFullFrameEdgeNoiseQuad(q) {
+      return q.tl.x <= 0.025 && q.bl.x <= 0.025 && q.tr.x >= 0.975 && q.br.x >= 0.975 &&
+        q.tl.y <= 0.025 && q.tr.y <= 0.025 && q.bl.y >= 0.975 && q.br.y >= 0.975;
+    }
+
+    function runCameraLiveDocScanTick() {
+      cameraLiveScanTimer = null;
+      const modal = document.getElementById('cameraModal');
+      const video = document.getElementById('cameraVideo');
+      const shell = document.getElementById('cameraShell');
+      const box = document.getElementById('cameraScannerBox');
+      if (!modal || modal.classList.contains('hidden') || !state.cameraStream || isStoppingCameraStream) {
+        return;
+      }
+
+      if (isCapturingCamera || cameraAutoCaptured || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+        scheduleNextCameraLiveScan();
+        return;
+      }
+
+      const targetEl = box || shell || video;
+      const rect = targetEl && targetEl.getBoundingClientRect();
+      const viewRatio = (rect && rect.width && rect.height) ? (rect.width / rect.height) : DEFAULT_CAMERA_RATIO;
+      const cropRect = getCameraVisibleCropRect(video, targetEl, viewRatio);
+      if (!cropRect) {
+        scheduleNextCameraLiveScan();
+        return;
+      }
+
+      if (!cameraLiveScanCanvas) {
+        cameraLiveScanCanvas = document.createElement('canvas');
+      }
+
+      const candidate = detectDocumentQuadFromSource(
+        video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, 144, cameraLiveScanCanvas
+      );
+      const validRaw = (candidate && !isFullFrameEdgeNoiseQuad(candidate)) ? candidate : null;
+      const now = performance.now();
+
+      if (validRaw) {
+        cameraLiveMissStreak = 0;
+        const prev = cameraLiveSmoothedQuad;
+        let maxDelta = 0;
+        let smoothed;
+        if (prev) {
+          const alpha = 0.45;
+          smoothed = {
+            tl: { x: prev.tl.x + (validRaw.tl.x - prev.tl.x) * alpha, y: prev.tl.y + (validRaw.tl.y - prev.tl.y) * alpha },
+            tr: { x: prev.tr.x + (validRaw.tr.x - prev.tr.x) * alpha, y: prev.tr.y + (validRaw.tr.y - prev.tr.y) * alpha },
+            br: { x: prev.br.x + (validRaw.br.x - prev.br.x) * alpha, y: prev.br.y + (validRaw.br.y - prev.br.y) * alpha },
+            bl: { x: prev.bl.x + (validRaw.bl.x - prev.bl.x) * alpha, y: prev.bl.y + (validRaw.bl.y - prev.bl.y) * alpha }
+          };
+          maxDelta = Math.max(
+            Math.hypot(validRaw.tl.x - prev.tl.x, validRaw.tl.y - prev.tl.y),
+            Math.hypot(validRaw.tr.x - prev.tr.x, validRaw.tr.y - prev.tr.y),
+            Math.hypot(validRaw.br.x - prev.br.x, validRaw.br.y - prev.br.y),
+            Math.hypot(validRaw.bl.x - prev.bl.x, validRaw.bl.y - prev.bl.y)
+          );
+        } else {
+          smoothed = cloneCorners(validRaw);
+        }
+
+        cameraLiveSmoothedQuad = smoothed;
+        cameraLiveDetectedQuad = smoothed;
+
+        if (!cameraLiveStableSince || maxDelta > 0.065) {
+          cameraLiveStableSince = now;
+        }
+        const elapsed = Math.max(0, now - cameraLiveStableSince);
+        const progress = state.cameraAutoScan ? Math.min(1, elapsed / CAMERA_AUTO_STEADY_MS) : 0;
+        updateCameraLiveDocOverlay(smoothed, progress);
+
+        if (state.cameraAutoScan && progress >= 1) {
+          cameraAutoCaptured = true;
+          captureCameraPhoto(cloneCorners(smoothed));
+          return;
+        }
+      } else {
+        cameraLiveMissStreak++;
+        if (cameraLiveMissStreak >= 3) {
+          cameraLiveDetectedQuad = null;
+          cameraLiveSmoothedQuad = null;
+          cameraLiveStableSince = 0;
+          updateCameraLiveDocOverlay(null, 0);
+        }
+      }
+
+      scheduleNextCameraLiveScan();
     }
 
     function clampCameraFocusLevel(val) {
@@ -736,197 +927,36 @@
     }
 
     function syncCameraScannerLayout() {
+      const shell = document.getElementById('cameraShell');
       const stage = document.getElementById('cameraScannerStage');
       const box = document.getElementById('cameraScannerBox');
-      if (stage) {
+      if (shell) {
+        const isDesktopViewport = window.innerWidth >= 768 && window.innerHeight >= 620;
+        shell.style.aspectRatio = isDesktopViewport ? '9 / 16' : '';
+      }
+      if (stage && box) {
         stage.style.top = '';
         stage.style.bottom = '';
-      }
-      if (box) {
-        box.style.width = '100%';
-        box.style.height = '100%';
         box.style.boxShadow = '';
+        const sRect = stage.getBoundingClientRect();
+        if (sRect.width > 0 && sRect.height > 0) {
+          const boxW = Math.min(sRect.width, sRect.height * DEFAULT_CAMERA_RATIO);
+          const boxH = Math.min(sRect.height, boxW / DEFAULT_CAMERA_RATIO);
+          box.style.width = `${Math.round(boxW)}px`;
+          box.style.height = `${Math.round(boxH)}px`;
+        } else {
+          box.style.width = '100%';
+          box.style.height = '100%';
+        }
       }
       resetCameraScanHint();
-      syncCameraZoomUI();
     }
 
-    function clampCameraZoom(val) {
-      const n = Number(val);
-      if (!Number.isFinite(n)) return DEFAULT_CAMERA_ZOOM;
-      const clamped = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, n));
-      return Math.round(clamped * 100) / 100;
-    }
-
-    function computeDigitalZoomForRender(targetZoom, track) {
-      let hwActual = 1;
-      if (track && typeof track.getCapabilities === 'function' && typeof track.getSettings === 'function') {
-        try {
-          const caps = track.getCapabilities();
-          const settings = track.getSettings();
-          if (caps && caps.zoom && typeof settings.zoom === 'number' && settings.zoom > 0) {
-            hwActual = settings.zoom;
-          }
-        } catch (_) {}
-      }
-      return Math.max(MIN_CAMERA_ZOOM, targetZoom / hwActual);
-    }
-
-    function syncCameraZoomUI() {
-      const zoom = clampCameraZoom(state.cameraZoom ?? DEFAULT_CAMERA_ZOOM);
-      const pct = Math.round(zoom * 100);
-      const btn = document.getElementById('cameraZoomBtn');
-      if (btn) {
-        btn.textContent = `${pct}%`;
-        btn.className = pct !== 100
-          ? 'px-3 py-1.5 rounded-xl bg-emerald-500/25 border border-emerald-400/60 text-emerald-200 text-xs font-bold whitespace-nowrap shrink-0 backdrop-blur-sm transition'
-          : 'px-3 py-1.5 rounded-xl bg-black/55 hover:bg-black/75 border border-white/20 text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 backdrop-blur-sm transition';
-      }
-
-      const dragLabel = document.getElementById('cameraZoomDragLabel');
-      const dragSlider = document.getElementById('cameraZoomDragBtn');
-      const trackFill = document.getElementById('cameraZoomTrackFill');
-      if (dragLabel) dragLabel.textContent = `${pct}%`;
-      if (dragSlider) dragSlider.setAttribute('aria-valuenow', String(pct));
-      if (trackFill) {
-        const normPct = Math.max(0, Math.min(100, ((zoom - MIN_CAMERA_ZOOM) / (MAX_CAMERA_ZOOM - MIN_CAMERA_ZOOM)) * 100));
-        trackFill.style.left = `${(50 - normPct / 2).toFixed(2)}%`;
-        trackFill.style.width = `${normPct.toFixed(1)}%`;
-      }
-
-      const video = document.getElementById('cameraVideo');
-      const shell = document.getElementById('cameraShell');
-      if (video) {
-        const dz = state.cameraDigitalZoom || 1;
-        const vw = video.videoWidth;
-        const vh = video.videoHeight;
-        const rect = shell && shell.getBoundingClientRect();
-        if (Math.abs(dz - 1) > 0.005 && vw && vh && rect && rect.width && rect.height) {
-          const coverScale = Math.max(rect.width / vw, rect.height / vh);
-          // Keep full mobile portrait width covered even when zoomed out (< 100%)
-          const isPortraitStream = vw <= vh;
-          const minScale = isPortraitStream ? (rect.width / vw) : coverScale;
-          const previewScaleRatio = dz < 1
-            ? Math.max(minScale / coverScale, dz)
-            : dz;
-          video.style.width = `${(vw * coverScale).toFixed(2)}px`;
-          video.style.height = `${(vh * coverScale).toFixed(2)}px`;
-          video.style.maxWidth = 'none';
-          video.style.maxHeight = 'none';
-          video.style.left = '50%';
-          video.style.top = '50%';
-          video.style.right = 'auto';
-          video.style.bottom = 'auto';
-          video.style.objectFit = 'fill';
-          video.style.transformOrigin = 'center center';
-          video.style.transform = `translate(-50%, -50%) scale(${previewScaleRatio.toFixed(4)})`;
-        } else {
-          video.style.width = '';
-          video.style.height = '';
-          video.style.maxWidth = '';
-          video.style.maxHeight = '';
-          video.style.left = '';
-          video.style.top = '';
-          video.style.right = '';
-          video.style.bottom = '';
-          video.style.objectFit = '';
-          video.style.transformOrigin = 'center center';
-          video.style.transform = '';
-        }
-      }
-    }
-
-    async function flushPendingHardwareCameraZoom() {
-      if (cameraZoomHwBusy) return;
-      cameraZoomHwBusy = true;
-      try {
-        while (cameraZoomHwPending !== null) {
-          const z = cameraZoomHwPending;
-          cameraZoomHwPending = null;
-          const track = state.cameraStream && state.cameraStream.getVideoTracks()[0];
-          if (!track || typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function' || typeof track.getSettings !== 'function') {
-            continue;
-          }
-          try {
-            const caps = track.getCapabilities();
-            const before = track.getSettings();
-            if (caps && caps.zoom && typeof before.zoom === 'number') {
-              const hwTarget = Math.min(caps.zoom.max, Math.max(caps.zoom.min, z));
-              await track.applyConstraints({ advanced: [{ zoom: hwTarget }] });
-              if (state.cameraStream?.getVideoTracks()[0] === track) {
-                state.cameraDigitalZoom = computeDigitalZoomForRender(state.cameraZoom, track);
-                syncCameraZoomUI();
-              }
-            }
-          } catch (_) {
-            state.cameraDigitalZoom = clampCameraZoom(state.cameraZoom);
-            syncCameraZoomUI();
-          }
-        }
-      } finally {
-        cameraZoomHwBusy = false;
-      }
-    }
-
-    function setCameraZoom(targetZoom = DEFAULT_CAMERA_ZOOM) {
-      const z = clampCameraZoom(targetZoom);
-      state.cameraZoom = z;
-      const track = state.cameraStream && state.cameraStream.getVideoTracks()[0];
-      state.cameraDigitalZoom = computeDigitalZoomForRender(z, track);
-      syncCameraZoomUI();
-      if (track) {
-        cameraZoomHwPending = z;
-        flushPendingHardwareCameraZoom();
-      }
-    }
-
-    async function applyCameraZoom(targetZoom = DEFAULT_CAMERA_ZOOM) {
-      setCameraZoom(targetZoom);
-    }
-
-    function nudgeCameraZoom(delta) {
-      setCameraZoom((state.cameraZoom ?? DEFAULT_CAMERA_ZOOM) + delta);
-    }
-
-    function onCameraZoomStepClick(delta) {
-      if (cameraZoomSuppressClick) return;
-      nudgeCameraZoom(delta);
-    }
-
-    async function cycleCameraZoom() {
-      const cur = state.cameraZoom ?? DEFAULT_CAMERA_ZOOM;
-      const idx = CAMERA_ZOOM_STEPS.findIndex(v => Math.abs(v - cur) < 0.05);
-      const next = CAMERA_ZOOM_STEPS[(idx + 1) % CAMERA_ZOOM_STEPS.length];
-      await applyCameraZoom(next);
-    }
-
-    function initCameraZoomControls() {
-      const ctrl = document.getElementById('cameraZoomControl');
-      const dragBtn = document.getElementById('cameraZoomDragBtn');
-      const dragLabel = document.getElementById('cameraZoomDragLabel');
+    function initCameraControls() {
       const shell = document.getElementById('cameraShell');
       const hintEl = document.getElementById('cameraScanHint');
 
-      const updateZoomFeedback = (nextZoom, outwardDelta) => {
-        const pct = Math.round(nextZoom * 100);
-        const dirText = outwardDelta < 0 ? `Zoom Out • ${pct}%` : `Zoom In • ${pct}%`;
-        if (dragLabel) dragLabel.textContent = outwardDelta < 0 ? `Out ${pct}%` : `In ${pct}%`;
-        if (hintEl) hintEl.textContent = dirText;
-      };
-      const resetZoomFeedback = () => {
-        syncCameraZoomUI();
-        resetCameraScanHint();
-      };
-
-      // Left/right drag zoom disabled; double-tap zoom label resets to 100%
-      if (dragBtn) {
-        dragBtn.addEventListener('dblclick', e => {
-          e.preventDefault();
-          setCameraZoom(DEFAULT_CAMERA_ZOOM);
-        });
-      }
-
-      // 3. Vertical Focus Drag Slider + Viewfinder 1-Finger Drag Up/Down Focus + 2-Finger Pinch Zoom
+      // Vertical Focus Drag Slider + Viewfinder 1-Finger Drag Up/Down Focus + Tap / 2-Tap Focus
       const focusTrack = document.getElementById('cameraFocusTrack');
       const updateFocusHint = level => {
         const pct = Math.round(clampCameraFocusLevel(level) * 100);
@@ -948,7 +978,6 @@
           fStartY = e.clientY;
           fStartLevel = clampCameraFocusLevel(state.cameraFocusLevel ?? 0.5);
           try { focusTrack.setPointerCapture(e.pointerId); } catch (_) {}
-          // Also allow jumping smoothly to touched track ratio or dragging vertically from current level
           const tr = focusTrack.getBoundingClientRect();
           if (tr.height > 10) {
             const rel = Math.max(0, Math.min(1, 1 - (e.clientY - tr.top) / tr.height));
@@ -965,7 +994,6 @@
           e.stopPropagation();
           const tr = focusTrack.getBoundingClientRect();
           const span = Math.max(80, tr.height || 128);
-          // Drag up (dy < 0) increases focus; drag down (dy > 0) decreases focus
           const dy = e.clientY - fStartY;
           const nextLevel = clampCameraFocusLevel(fStartLevel - dy / span);
           setCameraManualFocus(nextLevel);
@@ -984,25 +1012,12 @@
       }
 
       if (shell) {
-        const shellPointers = new Map();
-        let pinchActive = false;
-        let pinchStartDist = 0;
-        let pinchStartZoom = DEFAULT_CAMERA_ZOOM;
         let focusDrag = null;
         let lastTap = { time: 0, x: 0, y: 0 };
         let lastMaxFocusAt = 0;
 
         shell.addEventListener('pointerdown', e => {
-          if (e.target.closest('button, label, #cameraTopBar, #cameraZoomControl, #cameraFocusControl, #cameraErrorBox, .pdf-zoom-edge')) return;
-          shellPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          if (shellPointers.size >= 2) {
-            pinchActive = true;
-            focusDrag = null;
-            const pts = Array.from(shellPointers.values());
-            pinchStartDist = Math.max(10, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
-            pinchStartZoom = state.cameraZoom ?? DEFAULT_CAMERA_ZOOM;
-            return;
-          }
+          if (e.target.closest('button, label, #cameraTopBar, #cameraFocusControl, #cameraErrorBox')) return;
           focusDrag = {
             ptrId: e.pointerId,
             startX: e.clientX,
@@ -1013,52 +1028,34 @@
         });
 
         shell.addEventListener('pointermove', e => {
-          if (!shellPointers.has(e.pointerId)) return;
-          shellPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          if (pinchActive && shellPointers.size >= 2) {
-            if (e.cancelable) e.preventDefault();
-            const pts = Array.from(shellPointers.values());
-            const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-            const delta = dist - pinchStartDist;
-            const nextZoom = clampCameraZoom(pinchStartZoom + delta / 220);
-            setCameraZoom(nextZoom);
-            updateZoomFeedback(nextZoom, delta);
-            return;
+          if (!focusDrag || e.pointerId !== focusDrag.ptrId) return;
+          const dx = e.clientX - focusDrag.startX;
+          const dy = e.clientY - focusDrag.startY;
+          if (!focusDrag.moved) {
+            if (Math.hypot(dx, dy) <= 8) return;
+            if (Math.abs(dy) >= Math.abs(dx)) {
+              focusDrag.moved = true;
+              pulseCameraFocusReticle(focusDrag.startX, focusDrag.startY);
+            } else {
+              focusDrag = null;
+              return;
+            }
           }
-          if (focusDrag && e.pointerId === focusDrag.ptrId && shellPointers.size === 1) {
-            const dx = e.clientX - focusDrag.startX;
-            const dy = e.clientY - focusDrag.startY;
-            if (!focusDrag.moved) {
-              if (Math.hypot(dx, dy) <= 8) return;
-              if (Math.abs(dy) >= Math.abs(dx)) {
-                focusDrag.moved = true;
-                pulseCameraFocusReticle(focusDrag.startX, focusDrag.startY);
-              } else {
-                focusDrag = null;
-                return;
-              }
-            }
-            if (focusDrag.moved) {
-              if (e.cancelable) e.preventDefault();
-              // Drag up (dy < 0) = increase focus; Drag down (dy > 0) = decrease focus
-              const nextFocus = clampCameraFocusLevel(focusDrag.startFocus - dy / 170);
-              setCameraManualFocus(nextFocus);
-              updateFocusHint(nextFocus);
-            }
+          if (focusDrag.moved) {
+            if (e.cancelable) e.preventDefault();
+            const nextFocus = clampCameraFocusLevel(focusDrag.startFocus - dy / 170);
+            setCameraManualFocus(nextFocus);
+            updateFocusHint(nextFocus);
           }
         });
 
         const endShellPtr = e => {
-          const wasFocusTap = focusDrag && e.pointerId === focusDrag.ptrId && !focusDrag.moved && !pinchActive && e.type === 'pointerup';
+          const wasFocusTap = focusDrag && e.pointerId === focusDrag.ptrId && !focusDrag.moved && e.type === 'pointerup';
           const wasFocusDrag = focusDrag && e.pointerId === focusDrag.ptrId && focusDrag.moved;
           if (focusDrag && e.pointerId === focusDrag.ptrId) {
             focusDrag = null;
           }
-          shellPointers.delete(e.pointerId);
-          if (pinchActive && shellPointers.size < 2) {
-            pinchActive = false;
-            resetZoomFeedback();
-          } else if (wasFocusDrag) {
+          if (wasFocusDrag) {
             resetFocusHint();
           } else if (wasFocusTap) {
             const now = performance.now();
@@ -1076,7 +1073,7 @@
         shell.addEventListener('pointerup', endShellPtr);
         shell.addEventListener('pointercancel', endShellPtr);
         shell.addEventListener('dblclick', e => {
-          if (e.target.closest('button, label, #cameraTopBar, #cameraZoomControl, #cameraFocusControl, #cameraErrorBox, .pdf-zoom-edge')) return;
+          if (e.target.closest('button, label, #cameraTopBar, #cameraFocusControl, #cameraErrorBox')) return;
           e.preventDefault();
           const now = performance.now();
           if (now - lastMaxFocusAt > 350) {
@@ -1189,8 +1186,6 @@
 
     async function openCameraModal() {
       state.cameraTorchOn = false;
-      state.cameraZoom = DEFAULT_CAMERA_ZOOM;
-      state.cameraDigitalZoom = DEFAULT_CAMERA_ZOOM;
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
       state.cameraFocusHwSupported = false;
@@ -1198,6 +1193,8 @@
       clearTimeout(cameraFocusMaxSettleTimer);
       cameraFocusMaxSettleTimer = null;
       isCapturingCamera = false;
+      resetCameraLiveDocScan(true);
+      syncCameraAutoScanUI();
       const reticle = document.getElementById('cameraFocusReticle');
       if (reticle) {
         reticle.classList.add('hidden');
@@ -1377,15 +1374,16 @@
         } catch (_) {}
       }
       syncCameraFocusUI();
-      // Keep native 100% normal camera view on open (auto-zoom disabled)
-      syncCameraZoomUI();
       syncCameraScannerLayout();
+      syncCameraAutoScanUI();
       resetCameraScanHint();
+      startCameraLiveDocScan();
     }
 
     function stopCameraStream() {
       isStoppingCameraStream = true;
       try {
+        resetCameraLiveDocScan(true);
         state.cameraTorchOn = false;
         if (state.cameraStream) {
           state.cameraStream.getTracks().forEach(t => {
@@ -1410,7 +1408,6 @@
           video.style.transformOrigin = '';
           video.style.filter = '';
         }
-        cameraZoomHwPending = null;
         cameraFocusHwPending = null;
         state.cameraMaxClarityFilter = '';
         clearTimeout(cameraFocusMaxSettleTimer);
@@ -1464,68 +1461,58 @@
       }
     }
 
-    function drawCoveredCameraCrop(drawable, srcW, srcH, viewRatio, digitalZoom = 1, focusFilter = '') {
-      if (!drawable || !srcW || !srcH) {
-        throw new Error('Camera frame is not available.');
-      }
-      const srcRatio = srcW / Math.max(1, srcH);
-      let coverW = srcW;
-      let coverH = srcH;
-      if (viewRatio > 0.1 && Math.abs(srcRatio - viewRatio) > 0.01) {
-        if (srcRatio > viewRatio) {
-          coverW = srcH * viewRatio;
-        } else {
-          coverH = srcW / viewRatio;
-        }
-      }
+    function getCameraVisibleCropRect(video, box, viewRatio = DEFAULT_CAMERA_RATIO) {
+      const vw = video && video.videoWidth;
+      const vh = video && video.videoHeight;
+      if (!vw || !vh) return null;
 
-      const z = Math.max(MIN_CAMERA_ZOOM, Number(digitalZoom) || 1);
-      const sw = Math.min(srcW, Math.max(1, Math.round(coverW / z)));
-      // Match native object-fit: cover at normal 100% zoom; expand height only when zoomed out (< 100%)
-      const preserveFullHeight = z < 0.995;
-      const sh = preserveFullHeight ? srcH : Math.min(srcH, Math.max(1, Math.round(coverH / z)));
-      const sx = Math.max(0, Math.round((srcW - sw) / 2));
-      const sy = preserveFullHeight ? 0 : Math.max(0, Math.round((srcH - sh) / 2));
-
-      return encodeCameraCropCanvas(drawable, sx, sy, sw, sh, focusFilter);
-    }
-
-    function captureVisibleScannerRegion(video, box, viewRatio, digitalZoom = 1, focusFilter = '') {
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-      if (!vw || !vh) throw new Error('Camera frame is not available.');
-
-      let vRect = video.getBoundingClientRect();
-      const dz = Math.max(MIN_CAMERA_ZOOM, Number(digitalZoom) || 1);
-      if (Math.abs(dz - 1) > 0.005 && vRect && Math.abs((vRect.width / Math.max(1, vRect.height)) - (vw / vh)) >= 0.03) {
-        syncCameraZoomUI();
-        vRect = video.getBoundingClientRect();
-      }
+      const vRect = video.getBoundingClientRect();
       const bRect = box && box.getBoundingClientRect();
-      if (
-        vRect && bRect &&
-        vRect.width > 20 && vRect.height > 20 &&
-        bRect.width > 20 && bRect.height > 20 &&
-        Math.abs((vRect.width / vRect.height) - (vw / vh)) < 0.03
-      ) {
-        const interLeft = Math.max(vRect.left, bRect.left);
-        const interRight = Math.min(vRect.right, bRect.right);
-        const interTop = Math.max(vRect.top, bRect.top);
-        const interBottom = Math.min(vRect.bottom, bRect.bottom);
+      if (vRect && bRect && vRect.width > 20 && vRect.height > 20 && bRect.width > 20 && bRect.height > 20) {
+        const scale = Math.max(vRect.width / vw, vRect.height / vh);
+        const renderW = vw * scale;
+        const renderH = vh * scale;
+        const renderLeft = vRect.left + (vRect.width - renderW) / 2;
+        const renderTop = vRect.top + (vRect.height - renderH) / 2;
+        const interLeft = Math.max(renderLeft, bRect.left);
+        const interRight = Math.min(renderLeft + renderW, bRect.right);
+        const interTop = Math.max(renderTop, bRect.top);
+        const interBottom = Math.min(renderTop + renderH, bRect.bottom);
         const interW = interRight - interLeft;
         const interH = interBottom - interTop;
         if (interW > 16 && interH > 16) {
-          const sx = Math.max(0, Math.round(((interLeft - vRect.left) / vRect.width) * vw));
-          const sy = Math.max(0, Math.round(((interTop - vRect.top) / vRect.height) * vh));
-          const sw = Math.min(vw - sx, Math.max(1, Math.round((interW / vRect.width) * vw)));
-          const sh = Math.min(vh - sy, Math.max(1, Math.round((interH / vRect.height) * vh)));
-          return encodeCameraCropCanvas(video, sx, sy, sw, sh, focusFilter);
+          const sx = Math.max(0, Math.round(((interLeft - renderLeft) / renderW) * vw));
+          const sy = Math.max(0, Math.round(((interTop - renderTop) / renderH) * vh));
+          const sw = Math.min(vw - sx, Math.max(1, Math.round((interW / renderW) * vw)));
+          const sh = Math.min(vh - sy, Math.max(1, Math.round((interH / renderH) * vh)));
+          return { sx, sy, sw, sh };
         }
       }
-      return drawCoveredCameraCrop(video, vw, vh, viewRatio, digitalZoom, focusFilter);
+
+      const srcRatio = vw / Math.max(1, vh);
+      let coverW = vw;
+      let coverH = vh;
+      if (viewRatio > 0.1 && Math.abs(srcRatio - viewRatio) > 0.01) {
+        if (srcRatio > viewRatio) {
+          coverW = vh * viewRatio;
+        } else {
+          coverH = vw / viewRatio;
+        }
+      }
+      const sw = Math.min(vw, Math.max(1, Math.round(coverW)));
+      const sh = Math.min(vh, Math.max(1, Math.round(coverH)));
+      const sx = Math.max(0, Math.round((vw - sw) / 2));
+      const sy = Math.max(0, Math.round((vh - sh) / 2));
+      return { sx, sy, sw, sh };
     }
 
-    async function captureCameraPhoto() {
+    function captureVisibleScannerRegion(video, box, viewRatio, focusFilter = '') {
+      const cropRect = getCameraVisibleCropRect(video, box, viewRatio);
+      if (!cropRect) throw new Error('Camera frame is not available.');
+      return encodeCameraCropCanvas(video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, focusFilter);
+    }
+
+    async function captureCameraPhoto(presetCorners = null) {
       if (isCapturingCamera) return;
       const video = document.getElementById('cameraVideo');
       const modal = document.getElementById('cameraModal');
@@ -1535,7 +1522,13 @@
         return;
       }
 
+      const detectedPreset = (presetCorners && isValidConvexQuad(presetCorners))
+        ? cloneCorners(presetCorners)
+        : (cameraLiveDetectedQuad && isValidConvexQuad(cameraLiveDetectedQuad) ? cloneCorners(cameraLiveDetectedQuad) : null);
+
       isCapturingCamera = true;
+      clearTimeout(cameraLiveScanTimer);
+      cameraLiveScanTimer = null;
       const myReqId = cameraStreamReqId;
       const captureBtn = document.getElementById('cameraCaptureBtn');
       const beam = document.getElementById('cameraScannerBeam');
@@ -1547,10 +1540,10 @@
       if (hint) hint.textContent = 'Scanning document...';
 
       const box = document.getElementById('cameraScannerBox');
-      const targetEl = shell || box || video;
+      const targetEl = box || shell || video;
       const boxRect = targetEl && targetEl.getBoundingClientRect();
       const rect = (boxRect && boxRect.width > 20 && boxRect.height > 20) ? boxRect : (shell || video).getBoundingClientRect();
-      const viewRatio = (rect.width && rect.height) ? (rect.width / rect.height) : (9 / 16);
+      const viewRatio = (rect.width && rect.height) ? (rect.width / rect.height) : DEFAULT_CAMERA_RATIO;
 
       try {
         const ready = await waitForVideoReady(video, myReqId, 600);
@@ -1560,10 +1553,9 @@
           throw new Error('Camera is not ready or was closed. Tap Retry Camera.');
         }
 
-        const digitalZoom = state.cameraDigitalZoom || 1;
         const focusFilter = getCameraFocusCssFilter();
-        // Capture full screen of camera (or selected scanner ratio bounds) with zoom & focus clarity
-        const dataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, digitalZoom, focusFilter);
+        // Capture normal 9:16 scanner view with active focus clarity
+        const dataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, focusFilter);
         try { video.pause(); } catch (_) {}
 
         await new Promise(r => setTimeout(r, 180));
@@ -1571,7 +1563,7 @@
 
         // Free heavy live stream buffers before opening cropper canvases, keeping modal as fallback until cropView renders
         stopCameraStream();
-        await openCropModeForCapture(dataUrl);
+        await openCropModeForCapture(dataUrl, detectedPreset);
         if (modal) modal.classList.add('hidden');
       } catch (err) {
         console.error('captureCameraPhoto error:', err);
@@ -1751,14 +1743,6 @@
       } catch (err) {
         console.error('Native camera capture error:', err);
         showToast('Unable to read captured camera photo');
-      }
-    }
-
-    function triggerFileImport() {
-      const el = document.getElementById('fileImportInput');
-      if (el) {
-        el.value = '';
-        el.click();
       }
     }
 
@@ -2026,42 +2010,50 @@
       const totalPages = pdfDoc.numPages;
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        freeCanvas(canvas);
+        throw new Error('Unable to allocate PDF render canvas.');
+      }
       let imported = 0;
 
-      for (let p = 1; p <= totalPages; p++) {
-        if (state.operationCancelled) break;
-        updateProgressOverlay({
-          title: 'Importing PDF...',
-          subtitle: `Importing PDF: Page ${p} of ${totalPages}...`,
-          current: p,
-          total: totalPages
-        });
+      try {
+        for (let p = 1; p <= totalPages; p++) {
+          if (state.operationCancelled) break;
+          updateProgressOverlay({
+            title: 'Importing PDF...',
+            subtitle: `Importing PDF: Page ${p} of ${totalPages}...`,
+            current: p,
+            total: totalPages
+          });
 
-        const pdfPage = await pdfDoc.getPage(p);
-        const baseVp = pdfPage.getViewport({ scale: 1 });
-        const maxSide = Math.max(baseVp.width, baseVp.height) || 1;
-        const safeScale = Math.min(1.8, 1800 / maxSide);
-        const vp = pdfPage.getViewport({ scale: safeScale });
+          const pdfPage = await pdfDoc.getPage(p);
+          const baseVp = pdfPage.getViewport({ scale: 1 });
+          const maxSide = Math.max(baseVp.width, baseVp.height) || 1;
+          const safeScale = Math.min(1.8, 1800 / maxSide);
+          const vp = pdfPage.getViewport({ scale: safeScale });
 
-        canvas.width = Math.max(1, Math.round(vp.width));
-        canvas.height = Math.max(1, Math.round(vp.height));
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+          canvas.width = Math.max(1, Math.round(vp.width));
+          canvas.height = Math.max(1, Math.round(vp.height));
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-        const thumbSrc = await generateThumbnail(dataUrl);
+          await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+          const thumbSrc = await generateThumbnail(dataUrl);
 
-        state.pages.push({
-          id: 'pg_' + Date.now() + '_' + p + '_' + Math.random().toString(36).slice(2, 6),
-          title: totalPages > 1 ? `${file.name} (p.${p})` : file.name,
-          type: 'pdf',
-          baseSrc: dataUrl,
-          thumbSrc,
-          adjustments: createDefaultAdjustments()
-        });
-        imported++;
-        if (p % 2 === 0) await yieldToMain();
+          state.pages.push({
+            id: 'pg_' + Date.now() + '_' + p + '_' + Math.random().toString(36).slice(2, 6),
+            title: totalPages > 1 ? `${file.name} (p.${p})` : file.name,
+            type: 'pdf',
+            baseSrc: dataUrl,
+            thumbSrc,
+            adjustments: createDefaultAdjustments()
+          });
+          imported++;
+          if (p % 2 === 0) await yieldToMain();
+        }
+      } finally {
+        freeCanvas(canvas);
       }
       return imported;
     }
@@ -2098,100 +2090,113 @@
       c.width = pageW;
       c.height = pageH;
       const ctx = c.getContext('2d');
-      ctx.font = `${fontSize}px Inter, sans-serif`;
-
-      const wrappedLines = [];
-      const paragraphs = rawText.replace(/\r\n/g, '\n').split('\n');
-      for (const para of paragraphs) {
-        if (para.trim() === '') { wrappedLines.push(''); continue; }
-        const words = para.split(/\s+/);
-        let line = '';
-        for (const word of words) {
-          const test = line ? `${line} ${word}` : word;
-          if (ctx.measureText(test).width > maxWidth && line) {
-            wrappedLines.push(line);
-            line = word;
-          } else {
-            line = test;
-          }
-        }
-        if (line) wrappedLines.push(line);
+      if (!ctx) {
+        freeCanvas(c);
+        return 0;
       }
-
-      const linesPerPage = Math.max(1, Math.floor((pageH - marginTop - marginBottom) / lineHeight));
-      const totalPages = Math.max(1, Math.ceil(wrappedLines.length / linesPerPage));
-      let created = 0;
-
-      for (let p = 0; p < totalPages; p++) {
-        if (state.operationCancelled) break;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, pageW, pageH);
-        ctx.fillStyle = '#0f172a';
+      try {
         ctx.font = `${fontSize}px Inter, sans-serif`;
-        ctx.textBaseline = 'top';
 
-        const slice = wrappedLines.slice(p * linesPerPage, (p + 1) * linesPerPage);
-        slice.forEach((ln, idx) => ctx.fillText(ln, marginX, marginTop + idx * lineHeight));
+        const wrappedLines = [];
+        const paragraphs = rawText.replace(/\r\n/g, '\n').split('\n');
+        for (const para of paragraphs) {
+          if (para.trim() === '') { wrappedLines.push(''); continue; }
+          const words = para.split(/\s+/);
+          let line = '';
+          for (const word of words) {
+            const test = line ? `${line} ${word}` : word;
+            if (ctx.measureText(test).width > maxWidth && line) {
+              wrappedLines.push(line);
+              line = word;
+            } else {
+              line = test;
+            }
+          }
+          if (line) wrappedLines.push(line);
+        }
 
-        const dataUrl = c.toDataURL('image/jpeg', 0.9);
-        const thumbSrc = await generateThumbnail(dataUrl);
-        state.pages.push({
-          id: 'pg_' + Date.now() + '_' + p + '_' + Math.random().toString(36).slice(2, 6),
-          title: totalPages > 1 ? `${fileName} (p.${p + 1})` : fileName,
-          type,
-          baseSrc: dataUrl,
-          thumbSrc,
-          adjustments: createDefaultAdjustments()
-        });
-        created++;
-        if (p % 3 === 0) await yieldToMain();
+        const linesPerPage = Math.max(1, Math.floor((pageH - marginTop - marginBottom) / lineHeight));
+        const totalPages = Math.max(1, Math.ceil(wrappedLines.length / linesPerPage));
+        let created = 0;
+
+        for (let p = 0; p < totalPages; p++) {
+          if (state.operationCancelled) break;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, pageW, pageH);
+          ctx.fillStyle = '#0f172a';
+          ctx.font = `${fontSize}px Inter, sans-serif`;
+          ctx.textBaseline = 'top';
+
+          const slice = wrappedLines.slice(p * linesPerPage, (p + 1) * linesPerPage);
+          slice.forEach((ln, idx) => ctx.fillText(ln, marginX, marginTop + idx * lineHeight));
+
+          const dataUrl = c.toDataURL('image/jpeg', 0.9);
+          const thumbSrc = await generateThumbnail(dataUrl);
+          state.pages.push({
+            id: 'pg_' + Date.now() + '_' + p + '_' + Math.random().toString(36).slice(2, 6),
+            title: totalPages > 1 ? `${fileName} (p.${p + 1})` : fileName,
+            type,
+            baseSrc: dataUrl,
+            thumbSrc,
+            adjustments: createDefaultAdjustments()
+          });
+          created++;
+          if (p % 3 === 0) await yieldToMain();
+        }
+        return created;
+      } finally {
+        freeCanvas(c);
       }
-      return created;
     }
 
     async function loadSamplePages() {
       const samples = [
         { title: 'Invoice_Scan_01.jpg', bg: '#f8fafc', accent: '#4f46e5', heading: 'INVOICE #2026-084', sub: 'DocuScan Enterprise Services', lines: ['Client: Horizon Digital Labs', 'Date: December 4, 2026', 'Amount Due: $2,450.00', 'Status: Approved for Processing'] },
-        { title: 'Project_Brief.docx', bg: '#ffffff', accent: '#059669', heading: 'Q4 Product Roadmap', sub: 'Executive Summary & Milestones', lines: ['1. Mobile-first PDF scanning engine', '2. Real-time 8-point border auto-detection', '3. Outward/Inward Zoom In & Zoom Out controls', '4. Fast large-PDF & ZIP export pipeline'] },
+        { title: 'Project_Brief.docx', bg: '#ffffff', accent: '#059669', heading: 'Q4 Product Roadmap', sub: 'Executive Summary & Milestones', lines: ['1. Mobile-first PDF scanning engine', '2. Real-time 8-point border auto-detection', '3. Mobile Gallery multi-photo import', '4. Fast large-PDF & ZIP export pipeline'] },
         { title: 'Meeting_Notes.jpg', bg: '#fffbeb', accent: '#d97706', heading: 'Design Review Notes', sub: 'Sprint 14 Action Items', lines: ['• Finalize volume-style filter slider UI', '• Verify touch swipe navigation on mobile', '• Add Roman numeral page number formats', '• Complete QA pass before release'] }
       ];
 
-      for (const s of samples) {
-        const c = document.createElement('canvas');
-        c.width = 794;
-        c.height = 1123;
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#cbd5e1';
-        ctx.fillRect(0, 0, c.width, c.height);
-        ctx.fillStyle = s.bg;
-        ctx.fillRect(36, 36, c.width - 72, c.height - 72);
-        ctx.fillStyle = s.accent;
-        ctx.fillRect(36, 36, c.width - 72, 18);
+      const c = document.createElement('canvas');
+      c.width = 794;
+      c.height = 1123;
+      const ctx = c.getContext('2d');
+      try {
+        if (!ctx) return;
+        for (const s of samples) {
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.fillStyle = s.bg;
+          ctx.fillRect(36, 36, c.width - 72, c.height - 72);
+          ctx.fillStyle = s.accent;
+          ctx.fillRect(36, 36, c.width - 72, 18);
 
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 42px Inter, sans-serif';
-        ctx.fillText(s.heading, 86, 150);
-        ctx.fillStyle = '#475569';
-        ctx.font = '24px Inter, sans-serif';
-        ctx.fillText(s.sub, 86, 195);
-        ctx.strokeStyle = '#e2e8f0';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(86, 225); ctx.lineTo(708, 225); ctx.stroke();
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 42px Inter, sans-serif';
+          ctx.fillText(s.heading, 86, 150);
+          ctx.fillStyle = '#475569';
+          ctx.font = '24px Inter, sans-serif';
+          ctx.fillText(s.sub, 86, 195);
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(86, 225); ctx.lineTo(708, 225); ctx.stroke();
 
-        ctx.fillStyle = '#1e293b';
-        ctx.font = '24px Inter, sans-serif';
-        s.lines.forEach((line, idx) => ctx.fillText(line, 86, 290 + idx * 62));
+          ctx.fillStyle = '#1e293b';
+          ctx.font = '24px Inter, sans-serif';
+          s.lines.forEach((line, idx) => ctx.fillText(line, 86, 290 + idx * 62));
 
-        const dataUrl = c.toDataURL('image/jpeg', 0.92);
-        const thumbSrc = await generateThumbnail(dataUrl);
-        state.pages.push({
-          id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-          title: s.title,
-          type: 'image',
-          baseSrc: dataUrl,
-          thumbSrc,
-          adjustments: createDefaultAdjustments()
-        });
+          const dataUrl = c.toDataURL('image/jpeg', 0.92);
+          const thumbSrc = await generateThumbnail(dataUrl);
+          state.pages.push({
+            id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+            title: s.title,
+            type: 'image',
+            baseSrc: dataUrl,
+            thumbSrc,
+            adjustments: createDefaultAdjustments()
+          });
+        }
+      } finally {
+        freeCanvas(c);
       }
       await syncExistingTemplatePagesSize();
       updateWorkspaceUI();
@@ -2640,11 +2645,13 @@
 
     function applySharpenConvolution(ctx, w, h, amount) {
       const strength = (amount / 100) * 0.85;
-      if (strength <= 0) return;
+      if (w < 3 || h < 3 || strength <= 0) return;
       const srcData = ctx.getImageData(0, 0, w, h);
       const src = srcData.data;
       const out = ctx.createImageData(w, h);
       const dst = out.data;
+      // Preserve 1px outer borders so JPEG exports never develop black border artifacts
+      dst.set(src);
       const center = 1 + 4 * strength;
       const side = -strength;
 
@@ -2953,21 +2960,26 @@
 
       const img = await loadImage(page.baseSrc);
       const offscreen = document.createElement('canvas');
-      offscreen.width = img.naturalWidth;
-      offscreen.height = img.naturalHeight;
-      const ctx = offscreen.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, offscreen.width, offscreen.height);
-      ctx.drawImage(img, 0, 0, offscreen.width, offscreen.height);
-      drawEraserStrokesOnContext(ctx, offscreen.width, offscreen.height, eraserState.strokes);
+      try {
+        offscreen.width = img.naturalWidth;
+        offscreen.height = img.naturalHeight;
+        const ctx = offscreen.getContext('2d');
+        if (!ctx) throw new Error('Unable to allocate eraser buffer.');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, offscreen.width, offscreen.height);
+        ctx.drawImage(img, 0, 0, offscreen.width, offscreen.height);
+        drawEraserStrokesOnContext(ctx, offscreen.width, offscreen.height, eraserState.strokes);
 
-      page.baseSrc = offscreen.toDataURL('image/jpeg', 0.94);
-      page.thumbSrc = await generateThumbnail(page.baseSrc);
-      activeViewerImgCache = { src: null, img: null };
+        page.baseSrc = offscreen.toDataURL('image/jpeg', 0.94);
+        page.thumbSrc = await generateThumbnail(page.baseSrc);
+        activeViewerImgCache = { src: null, img: null };
 
-      exitEraserMode(true);
-      updateWorkspaceUI();
-      showToast('Eraser changes saved to page!');
+        exitEraserMode(true);
+        updateWorkspaceUI();
+        showToast('Eraser changes saved to page!');
+      } finally {
+        freeCanvas(offscreen);
+      }
     }
 
     function updateEraserCursor(e) {
@@ -3141,17 +3153,22 @@
       if (!page) return;
       const img = await loadImage(page.baseSrc);
       const c = document.createElement('canvas');
-      c.width = img.naturalWidth;
-      c.height = img.naturalHeight;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(img, 0, 0, c.width, c.height);
-      drawStyledTextOnCanvas(ctx, c.width, c.height);
+      try {
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        if (!ctx) throw new Error('Unable to allocate text edit buffer.');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        drawStyledTextOnCanvas(ctx, c.width, c.height);
 
-      page.baseSrc = c.toDataURL('image/jpeg', 0.94);
-      page.thumbSrc = await generateThumbnail(page.baseSrc);
-      activeViewerImgCache = { src: null, img: null };
+        page.baseSrc = c.toDataURL('image/jpeg', 0.94);
+        page.thumbSrc = await generateThumbnail(page.baseSrc);
+        activeViewerImgCache = { src: null, img: null };
+      } finally {
+        freeCanvas(c);
+      }
 
       textEditState.text = '';
       document.getElementById('editTextInput').value = '';
@@ -3230,18 +3247,23 @@
       const rad = (deg * Math.PI) / 180;
       const swap = Math.abs(deg) % 180 === 90;
       const c = document.createElement('canvas');
-      c.width = swap ? img.naturalHeight : img.naturalWidth;
-      c.height = swap ? img.naturalWidth : img.naturalHeight;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, c.width, c.height);
-      ctx.translate(c.width / 2, c.height / 2);
-      ctx.rotate(rad);
-      ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+      try {
+        c.width = swap ? img.naturalHeight : img.naturalWidth;
+        c.height = swap ? img.naturalWidth : img.naturalHeight;
+        const ctx = c.getContext('2d');
+        if (!ctx) throw new Error('Unable to allocate rotate buffer.');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.translate(c.width / 2, c.height / 2);
+        ctx.rotate(rad);
+        ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
 
-      page.baseSrc = c.toDataURL('image/jpeg', 0.94);
-      page.thumbSrc = await generateThumbnail(page.baseSrc);
-      activeViewerImgCache = { src: null, img: null };
+        page.baseSrc = c.toDataURL('image/jpeg', 0.94);
+        page.thumbSrc = await generateThumbnail(page.baseSrc);
+        activeViewerImgCache = { src: null, img: null };
+      } finally {
+        freeCanvas(c);
+      }
       textEditState.previewImg = await loadImage(page.baseSrc);
       renderEditTextPreview();
       await renderActiveViewerPage(true);
@@ -3420,9 +3442,14 @@
       updateCropOverlayUI();
     }
 
-    async function openCropModeForCapture(dataUrl) {
+    async function openCropModeForCapture(dataUrl, presetCorners = null) {
       if (eraserState.active) exitEraserMode(false);
-      await initCropSession(dataUrl, true, 'crystal', true);
+      const hasPreset = Boolean(presetCorners && isValidConvexQuad(presetCorners));
+      await initCropSession(dataUrl, true, 'crystal', !hasPreset);
+      if (hasPreset) {
+        state.crop.corners = cloneCorners(presetCorners);
+        updateCropOverlayUI();
+      }
     }
 
     async function openCropMode() {
@@ -3764,19 +3791,20 @@
       };
     }
 
-    function autoDetectDocumentQuad(showFeedback = true) {
-      const c = state.crop.rawCanvas || document.getElementById('cropCanvas');
-      if (!c || !c.width || !c.height) return false;
+    function detectDocumentQuadFromSource(drawable, sx, sy, srcW, srcH, targetSampleW = 180, reuseCanvas = null) {
+      if (!drawable || !srcW || !srcH) return null;
+      const ownsCanvas = !reuseCanvas;
+      const sample = reuseCanvas || document.createElement('canvas');
       let detected = null;
 
       try {
-        const sw = 180;
-        const sh = Math.max(60, Math.round((c.height / c.width) * sw));
-        const sample = document.createElement('canvas');
-        sample.width = sw;
-        sample.height = sh;
+        const sw = targetSampleW;
+        const sh = Math.max(60, Math.round((srcH / srcW) * sw));
+        if (sample.width !== sw) sample.width = sw;
+        if (sample.height !== sh) sample.height = sh;
         const sctx = sample.getContext('2d', { willReadFrequently: true });
-        sctx.drawImage(c, 0, 0, sw, sh);
+        if (!sctx) return null;
+        sctx.drawImage(drawable, sx, sy, srcW, srcH, 0, 0, sw, sh);
         const rgba = sctx.getImageData(0, 0, sw, sh).data;
 
         const lum = new Float32Array(sw * sh);
@@ -3925,7 +3953,17 @@
             }
           }
         }
-      } catch (_) {}
+      } catch (_) {} finally {
+        if (ownsCanvas) freeCanvas(sample);
+      }
+
+      return detected;
+    }
+
+    function autoDetectDocumentQuad(showFeedback = true) {
+      const c = state.crop.rawCanvas || document.getElementById('cropCanvas');
+      if (!c || !c.width || !c.height) return false;
+      const detected = detectDocumentQuadFromSource(c, 0, 0, c.width, c.height, 180, null);
 
       if (detected) {
         state.crop.corners = detected;
@@ -4835,14 +4873,18 @@
       if (!docPages.length) return;
 
       const work = document.createElement('canvas');
-      for (const page of state.pages) {
-        if ((page.type !== 'front' && page.type !== 'last') || !page.templateConfig) continue;
-        const dims = await getReferenceDocumentDimensions(page.type);
-        work.width = dims.width;
-        work.height = dims.height;
-        renderTemplateOnCanvas(work, page.templateConfig);
-        page.baseSrc = work.toDataURL('image/jpeg', 0.94);
-        page.thumbSrc = await generateThumbnail(page.baseSrc);
+      try {
+        for (const page of state.pages) {
+          if ((page.type !== 'front' && page.type !== 'last') || !page.templateConfig) continue;
+          const dims = await getReferenceDocumentDimensions(page.type);
+          work.width = dims.width;
+          work.height = dims.height;
+          renderTemplateOnCanvas(work, page.templateConfig);
+          page.baseSrc = work.toDataURL('image/jpeg', 0.94);
+          page.thumbSrc = await generateThumbnail(page.baseSrc);
+        }
+      } finally {
+        freeCanvas(work);
       }
     }
 
@@ -5782,7 +5824,7 @@
     document.addEventListener('DOMContentLoaded', () => {
       initTheme();
       initCropHandles();
-      initCameraZoomControls();
+      initCameraControls();
       initEditTextControls();
       initEraserPointerEvents();
       initViewerZoomEdges();
