@@ -302,6 +302,111 @@
       -webkit-overflow-scrolling: touch;
     }
 
+    /* Interactive 8-Point Crop Overlay (4 Corners + 4 Edge Middle Points) */
+    #viewerStage.is-cropping {
+      padding: 18px !important;
+    }
+
+    #viewerStage.is-cropping #viewerPageCard {
+      z-index: 25;
+    }
+
+    #cropOverlay {
+      position: absolute;
+      inset: 0;
+      z-index: 28;
+      overflow: visible;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .crop-quad-line {
+      fill: transparent;
+      stroke: #fbbf24;
+      stroke-width: 2.5;
+      vector-effect: non-scaling-stroke;
+      filter: drop-shadow(0 0 4px rgba(251, 191, 36, 0.7));
+    }
+
+    .crop-grid-line {
+      stroke: rgba(255, 255, 255, 0.45);
+      stroke-width: 1;
+      stroke-dasharray: 4 4;
+      vector-effect: non-scaling-stroke;
+    }
+
+    .crop-handle {
+      position: absolute;
+      width: 44px;
+      height: 44px;
+      transform: translate(-50%, -50%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 32;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    .crop-handle.is-active {
+      cursor: grabbing;
+      z-index: 35;
+    }
+
+    .crop-corner-dot {
+      width: 22px;
+      height: 22px;
+      border-radius: 9999px;
+      background: #f59e0b;
+      border: 3px solid #ffffff;
+      box-shadow: 0 2px 10px rgba(2, 6, 23, 0.55), 0 0 0 2px rgba(245, 158, 11, 0.5);
+      transition: transform 0.12s ease, background-color 0.12s ease;
+      pointer-events: none;
+    }
+
+    .crop-handle.is-active .crop-corner-dot,
+    .crop-handle:hover .crop-corner-dot {
+      transform: scale(1.22);
+      background: #fbbf24;
+    }
+
+    .crop-edge-pill {
+      width: 28px;
+      height: 10px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 2px 8px rgba(2, 6, 23, 0.55), 0 0 0 1.5px rgba(56, 189, 248, 0.45);
+      transition: transform 0.12s ease, background-color 0.12s ease;
+      pointer-events: none;
+    }
+
+    .crop-handle.is-active .crop-edge-pill,
+    .crop-handle:hover .crop-edge-pill {
+      transform: scale(1.2);
+      background: #7dd3fc;
+    }
+
+    .crop-magnifier {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 96px;
+      height: 96px;
+      border-radius: 9999px;
+      border: 3px solid #fbbf24;
+      box-shadow: 0 8px 24px rgba(2, 6, 23, 0.65), 0 0 0 2px #ffffff;
+      background: #0f172a;
+      z-index: 40;
+      pointer-events: none;
+    }
+
+    .crop-magnifier.is-left {
+      right: auto;
+      left: 12px;
+    }
+
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }

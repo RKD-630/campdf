@@ -88,7 +88,7 @@
         <!-- Center & Right: Centered Rename PDF, Page Count, Page Number, Add Front Pg, Grid/List Toggle, Save PDF -->
         <div class="w-full md:flex-1 flex items-center justify-end gap-1.5 sm:gap-2 min-w-0">
           <button onclick="openRenameModal()"
-            class="mx-auto px-2.5 py-2 rounded-xl t-elevated border text-xs font-medium flex items-center justify-center gap-1.5 transition max-w-[135px] sm:max-w-[180px] lg:max-w-[210px]"
+            class="mx-auto px-2.5 py-2 rounded-xl t-elevated border text-xs font-medium flex items-center justify-center gap-1.5 transition max-w-[108px] sm:max-w-[180px] lg:max-w-[210px]"
             title="Rename PDF">
             <svg class="w-3.5 h-3.5 text-indigo-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -118,13 +118,25 @@
 
             <button onclick="openTemplateModal('front')"
               class="px-2.5 py-2 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1.5 transition"
-              title="Add Front Pg" aria-label="Add Front Pg">
+              title="Add Front Pg (A4)" aria-label="Add Front Pg">
               <svg class="w-4 h-4 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
                 <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
               </svg>
               <span class="hidden lg:inline">Add Front Pg</span>
+            </button>
+
+            <button onclick="openTemplateModal('last')"
+              class="px-2.5 py-2 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1.5 transition"
+              title="Add Last Pg (A4)" aria-label="Add Last Pg">
+              <svg class="w-4 h-4 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+                <path d="M12 8v6" />
+                <path d="M9 11h6" />
+              </svg>
+              <span class="hidden lg:inline">Add Last Pg</span>
             </button>
           </div>
 
@@ -232,7 +244,7 @@
   <!-- 2. FULL-SCREEN PAGE VIEWER & EDITOR (z-40)                            -->
   <!-- ===================================================================== -->
   <div id="viewerView" class="hidden fixed inset-0 z-40 t-app flex flex-col">
-    <!-- Exact Top Bar Order: 1. Back -> 2. Rename PDF -> 3. Crop -> 4. Eraser -> 5. Brightness -> 6. Save -> 7. Three Dots -->
+    <!-- Exact Top Bar Order: 1. Back -> 2. Rename PDF -> 3. Crop -> 4. Replace -> 5. Eraser -> 6. Brightness -> 7. Save -> 8. Three Dots -->
     <header
       class="t-surface border-b px-2.5 sm:px-4 py-2.5 flex items-center justify-between gap-2 shrink-0 relative z-40">
       <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -248,7 +260,7 @@
         <button onclick="openRenameModal()"
           class="px-2 py-1.5 rounded-xl hover:bg-indigo-500/10 text-left flex items-center gap-1.5 min-w-0 transition"
           title="Rename PDF">
-          <span id="viewerPdfName" class="text-xs sm:text-sm font-bold t-text truncate max-w-[78px] sm:max-w-[190px]">New
+          <span id="viewerPdfName" class="text-xs sm:text-sm font-bold t-text truncate max-w-[64px] sm:max-w-[180px]">New
             PDF file</span>
           <svg class="w-3.5 h-3.5 t-text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -258,6 +270,28 @@
       </div>
 
       <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <button id="viewerCropBtn" onclick="toggleCropMode()"
+          class="px-2 sm:px-2.5 py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition"
+          title="Crop Page (4 Corners &amp; 4 Middle Points)" aria-label="Crop">
+          <svg class="w-4 h-4 text-amber-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+            <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+          </svg>
+          <span class="hidden sm:inline">Crop</span>
+        </button>
+
+        <button onclick="triggerPageReplace(state.activePageIndex)"
+          class="px-2 sm:px-2.5 py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition"
+          title="Replace Page (PDF or Image)" aria-label="Replace Page">
+          <svg class="w-4 h-4 text-violet-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+          <span class="hidden sm:inline">Replace</span>
+        </button>
+
         <button id="viewerEraserBtn" onclick="toggleEraserMode()"
           class="px-2 sm:px-2.5 py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition"
           title="Eraser" aria-label="Eraser">
@@ -332,6 +366,16 @@
                 <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
               </svg>
               <span>Add Front Pg</span>
+            </button>
+            <button onclick="closeThreeDotsMenu(); openTemplateModal('last');"
+              class="w-full px-4 py-2.5 text-left text-xs sm:text-sm t-text hover:bg-indigo-500/10 flex items-center gap-2.5 transition">
+              <svg class="w-4 h-4 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+                <path d="M12 8v6" />
+                <path d="M9 11h6" />
+              </svg>
+              <span>Add Last Pg</span>
             </button>
             <div class="my-1 border-t t-border"></div>
             <button onclick="closeThreeDotsMenu(); openEditPdfModal();"
@@ -410,6 +454,48 @@
           </div>
         </div>
 
+        <!-- 8-Point Interactive Crop Overlay (4 Corners + 4 Edge Middle Points) -->
+        <div id="cropOverlay" class="hidden">
+          <svg id="cropOverlaySvg" class="w-full h-full overflow-visible pointer-events-none" viewBox="0 0 1000 1000"
+            preserveAspectRatio="none">
+            <path id="cropMaskPath" fill="rgba(2, 6, 23, 0.56)" fill-rule="evenodd" d="" />
+            <line id="cropGridH1" class="crop-grid-line" x1="0" y1="0" x2="0" y2="0" />
+            <line id="cropGridH2" class="crop-grid-line" x1="0" y1="0" x2="0" y2="0" />
+            <line id="cropGridV1" class="crop-grid-line" x1="0" y1="0" x2="0" y2="0" />
+            <line id="cropGridV2" class="crop-grid-line" x1="0" y1="0" x2="0" y2="0" />
+            <polygon id="cropQuadPoly" class="crop-quad-line" points="" />
+          </svg>
+          <div id="cropMoveZone" class="absolute inset-0 cursor-move"></div>
+
+          <!-- 4 Corner Handles -->
+          <div class="crop-handle crop-handle-corner" data-crop-handle="tl" title="Top-Left Corner">
+            <div class="crop-corner-dot"></div>
+          </div>
+          <div class="crop-handle crop-handle-corner" data-crop-handle="tr" title="Top-Right Corner">
+            <div class="crop-corner-dot"></div>
+          </div>
+          <div class="crop-handle crop-handle-corner" data-crop-handle="br" title="Bottom-Right Corner">
+            <div class="crop-corner-dot"></div>
+          </div>
+          <div class="crop-handle crop-handle-corner" data-crop-handle="bl" title="Bottom-Left Corner">
+            <div class="crop-corner-dot"></div>
+          </div>
+
+          <!-- 4 Edge Middle-Point Handles -->
+          <div class="crop-handle crop-handle-edge" data-crop-handle="tm" title="Top Middle Edge">
+            <div class="crop-edge-pill"></div>
+          </div>
+          <div class="crop-handle crop-handle-edge" data-crop-handle="rm" title="Right Middle Edge">
+            <div class="crop-edge-pill"></div>
+          </div>
+          <div class="crop-handle crop-handle-edge" data-crop-handle="bm" title="Bottom Middle Edge">
+            <div class="crop-edge-pill"></div>
+          </div>
+          <div class="crop-handle crop-handle-edge" data-crop-handle="lm" title="Left Middle Edge">
+            <div class="crop-edge-pill"></div>
+          </div>
+        </div>
+
         <!-- Left Edge Drag-to-Zoom Handle (Drag Left/Outward = Zoom In, Drag Right/Inward = Zoom Out) -->
         <div id="zoomEdgeLeft" class="pdf-zoom-edge -left-3"
           title="Drag outward (left) to Zoom In • Drag inward (right) to Zoom Out">
@@ -432,7 +518,7 @@
       </button>
 
       <!-- Bottom HUD: Page Indicator + Compact Zoom Level Badge & Reset -->
-      <div class="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5">
+      <div id="viewerBottomHud" class="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5">
         <div
           class="px-3.5 py-1 rounded-full t-surface border t-border-strong text-xs font-bold shadow-lg pointer-events-none">
           <span id="viewerPageIndicator">Page 1 of 1</span>
@@ -445,6 +531,9 @@
             title="Reset Zoom to 100%">Reset</button>
         </div>
       </div>
+
+      <!-- Precision Crop Magnifier Loupe (Visible while dragging any corner/middle point) -->
+      <canvas id="cropMagnifier" width="96" height="96" class="crop-magnifier hidden"></canvas>
     </div>
 
     <!-- PDF Filter Templates Bar (Shown ONLY in PDF Preview) -->
@@ -610,6 +699,45 @@
             <button type="button" onclick="applyEraserStrokes()"
               class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs text-white font-bold shadow-md shadow-emerald-600/20 transition">Apply
               / Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom 8-Point Crop Control Deck -->
+    <div id="cropPanel" class="hidden t-surface border-t px-3 sm:px-4 py-3 shrink-0 z-30">
+      <div class="max-w-2xl mx-auto space-y-2">
+        <div class="text-[11px] sm:text-xs font-semibold t-text-muted">Drag 4 corners or 4 edge middle points</div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <button type="button" id="cropRotateRightBtn" onclick="rotateCropPage(90)"
+              class="px-3 py-1.5 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1.5 transition"
+              title="Rotate Right 90°" aria-label="Rotate Right">
+              <svg class="w-4 h-4 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+              <span>Rotate Right</span>
+            </button>
+            <button type="button" id="cropRotateLeftBtn" onclick="rotateCropPage(-90)"
+              class="px-3 py-1.5 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1.5 transition"
+              title="Rotate Left 90°" aria-label="Rotate Left">
+              <svg class="w-4 h-4 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>Rotate Left</span>
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="exitCropMode(true)"
+              class="px-3.5 py-1.5 rounded-xl t-elevated border text-xs font-semibold transition">Cancel</button>
+            <button type="button" onclick="applyCropSelection()"
+              class="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs text-slate-950 font-bold shadow-md shadow-amber-500/25 transition">Apply
+              Crop</button>
           </div>
         </div>
       </div>
@@ -1082,9 +1210,12 @@
   <div id="templateModal"
     class="hidden fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
     <div class="t-surface border t-border-strong rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl my-auto">
-      <div class="px-5 py-4 border-b t-border flex items-center justify-between">
-        <h3 id="templateModalTitle" class="font-bold t-text">Add Front Pg — Page Template</h3>
-        <button onclick="closeTemplateModal()" class="p-1.5 rounded-lg t-elevated transition">
+      <div class="px-5 py-4 border-b t-border flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <h3 id="templateModalTitle" class="font-bold t-text truncate">Add Front Pg — A4 Page</h3>
+          <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/15 text-indigo-400 border border-indigo-500/25">A4</span>
+        </div>
+        <button onclick="closeTemplateModal()" class="p-1.5 rounded-lg t-elevated transition shrink-0">
           <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M18 6 6 18" />
             <path d="m6 6 12 12" />
@@ -1156,7 +1287,7 @@
         </div>
 
         <div class="flex flex-col items-center justify-center rounded-2xl bg-slate-950/60 border t-border p-3">
-          <canvas id="templatePreviewCanvas" width="794" height="1123"
+          <canvas id="templatePreviewCanvas" width="1240" height="1754"
             class="max-h-[380px] max-w-full w-auto h-auto object-contain rounded-lg shadow-xl bg-white"></canvas>
         </div>
       </div>
