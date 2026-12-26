@@ -33,6 +33,7 @@
       pdfName: DEFAULT_PDF_NAME,
       layoutMode: 'grid',
       pages: [],
+      selectedPageIds: new Set(),
       activePageIndex: 0,
       activeFilterKey: 'brightness',
       exportFormat: 'pdf',
@@ -1616,10 +1617,10 @@
       return res;
     }
 
-    function getFormattedPageNumber(pageIdx) {
+    function getFormattedPageNumber(pageIdx, totalCount = state.pages.length) {
       const pn = state.pageNumbers;
       if (!pn.enabled) return '';
-      const total = state.pages.length;
+      const total = Math.max(1, totalCount);
       if (pn.skipFront && pageIdx === 0) return '';
       if (pn.skipLast && pageIdx === total - 1) return '';
 
@@ -2273,6 +2274,88 @@
       updateWorkspaceUI();
     }
 
+    function pruneSelectedPageIds() {
+      const validIds = new Set(state.pages.map(p => p.id));
+      for (const id of Array.from(state.selectedPageIds)) {
+        if (!validIds.has(id)) state.selectedPageIds.delete(id);
+      }
+    }
+
+    function syncSelectionControlsUI() {
+      pruneSelectedPageIds();
+      const total = state.pages.length;
+      const selCount = state.selectedPageIds.size;
+      const allChk = document.getElementById('selectAllPagesCheckbox');
+      if (allChk) {
+        allChk.checked = total > 0 && selCount === total;
+        allChk.indeterminate = selCount > 0 && selCount < total;
+      }
+
+      const delBtn = document.getElementById('deleteSelectedBtn');
+      const delCountEl = document.getElementById('deleteSelectedCount');
+      if (delBtn) {
+        delBtn.disabled = selCount === 0;
+        delBtn.className = selCount > 0
+          ? 'px-2.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-xs font-semibold flex items-center gap-1 text-rose-400 transition'
+          : 'px-2.5 py-2 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1 text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed transition';
+      }
+      if (delCountEl) {
+        delCountEl.textContent = String(selCount);
+        delCountEl.classList.toggle('hidden', selCount === 0);
+      }
+
+      const saveBtn = document.getElementById('workspaceSaveBtn');
+      if (saveBtn) {
+        saveBtn.disabled = selCount === 0;
+        saveBtn.title = selCount > 0
+          ? `Save ${selCount} selected page${selCount === 1 ? '' : 's'} as PDF`
+          : 'Select at least one page to Save PDF';
+      }
+    }
+
+    function syncPageCardSelectionVisual(pageId) {
+      const card = document.querySelector(`#pagesContainer [data-page-id="${pageId}"]`);
+      if (!card) return;
+      const selected = state.selectedPageIds.has(pageId);
+      const chk = card.querySelector('.page-select-chk');
+      if (chk) chk.checked = selected;
+      card.classList.toggle('border-indigo-500', selected);
+      card.classList.toggle('ring-2', selected);
+      card.classList.toggle('ring-indigo-500/30', selected);
+    }
+
+    function togglePageSelection(pageId, checked) {
+      if (checked) state.selectedPageIds.add(pageId);
+      else state.selectedPageIds.delete(pageId);
+      syncPageCardSelectionVisual(pageId);
+      syncSelectionControlsUI();
+    }
+
+    function toggleSelectAllPages(checked) {
+      if (checked) {
+        state.pages.forEach(p => state.selectedPageIds.add(p.id));
+      } else {
+        state.selectedPageIds.clear();
+      }
+      state.pages.forEach(p => syncPageCardSelectionVisual(p.id));
+      syncSelectionControlsUI();
+    }
+
+    function deleteSelectedPages() {
+      pruneSelectedPageIds();
+      const countToDelete = state.selectedPageIds.size;
+      if (!countToDelete) {
+        showToast('Select pages to delete');
+        return;
+      }
+      state.pages = state.pages.filter(p => !state.selectedPageIds.has(p.id));
+      state.selectedPageIds.clear();
+      state.activePageIndex = Math.max(0, Math.min(state.activePageIndex, state.pages.length - 1));
+      activeViewerImgCache = { src: null, img: null };
+      updateWorkspaceUI();
+      showToast(`Deleted ${countToDelete} page${countToDelete === 1 ? '' : 's'}`);
+    }
+
     function updateWorkspaceUI() {
       const count = state.pages.length;
       document.getElementById('workspacePageCount').textContent = `${count} ${count === 1 ? 'page' : 'pages'}`;
@@ -2287,6 +2370,8 @@
         docTools.classList.toggle('hidden', !count);
         docTools.classList.toggle('flex', Boolean(count));
       }
+
+      syncSelectionControlsUI();
 
       if (!count) {
         emptyEl.classList.remove('hidden');
@@ -2341,14 +2426,19 @@
         const filterCss = getCssFilterString(page.adjustments);
         const darkOpacity = page.adjustments.darkness / 100;
         const previewSrc = page.thumbSrc || page.baseSrc;
+        const isSelected = state.selectedPageIds.has(page.id);
+        const selectedRingCls = isSelected ? 'border-indigo-500 ring-2 ring-indigo-500/30' : '';
 
         if (state.layoutMode === 'grid') {
-          card.className = 'group relative t-surface border hover:border-indigo-500/70 rounded-2xl overflow-hidden shadow-md cursor-pointer transition-all';
+          card.className = `group relative t-surface border hover:border-indigo-500/70 rounded-2xl overflow-hidden shadow-md cursor-pointer transition-all ${selectedRingCls}`;
           card.innerHTML = `
             <div onclick="if(!isDraggingCard) openViewerById('${page.id}')" class="relative aspect-[1/1.414] bg-slate-900/10 overflow-hidden flex items-center justify-center p-2">
               <img src="${previewSrc}" loading="lazy" decoding="async" class="max-w-full max-h-full object-contain rounded shadow pointer-events-none" style="filter:${filterCss}" />
               <div class="absolute inset-0 bg-black pointer-events-none" style="opacity:${darkOpacity}"></div>
               <span class="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-slate-900/85 text-white text-[11px] font-bold">${idx + 1}</span>
+              <label onclick="event.stopPropagation()" class="absolute top-1.5 right-1.5 p-1 rounded-lg bg-slate-900/65 hover:bg-slate-900/85 flex items-center justify-center cursor-pointer transition" title="Select page ${idx + 1}">
+                <input type="checkbox" class="page-select-chk w-4 h-4 accent-indigo-600 rounded cursor-pointer" ${isSelected ? 'checked' : ''} onchange="togglePageSelection('${page.id}', this.checked)" />
+              </label>
             </div>
             <div class="px-2.5 py-2 flex items-center justify-between gap-1 t-surface border-t">
               <span class="text-xs t-text-sec truncate font-medium">${escapeHtml(page.title)}</span>
@@ -2362,9 +2452,12 @@
             </div>
           `;
         } else {
-          card.className = 'group t-surface border hover:border-indigo-500/70 rounded-2xl p-2.5 flex items-center justify-between gap-3 shadow-sm cursor-pointer transition-all';
+          card.className = `group t-surface border hover:border-indigo-500/70 rounded-2xl p-2.5 flex items-center justify-between gap-3 shadow-sm cursor-pointer transition-all ${selectedRingCls}`;
           card.innerHTML = `
             <div onclick="if(!isDraggingCard) openViewerById('${page.id}')" class="flex items-center gap-3 min-w-0 flex-1">
+              <label onclick="event.stopPropagation()" class="p-1 rounded-lg flex items-center justify-center cursor-pointer shrink-0" title="Select page ${idx + 1}">
+                <input type="checkbox" class="page-select-chk w-4 h-4 accent-indigo-600 rounded cursor-pointer" ${isSelected ? 'checked' : ''} onchange="togglePageSelection('${page.id}', this.checked)" />
+              </label>
               <div class="t-text-muted cursor-grab text-sm font-bold px-1">⋮⋮</div>
               <div class="relative w-12 h-16 bg-slate-900/10 rounded-lg overflow-hidden shrink-0 flex items-center justify-center border t-border">
                 <img src="${previewSrc}" loading="lazy" decoding="async" class="max-w-full max-h-full object-contain pointer-events-none" style="filter:${filterCss}" />
@@ -2400,6 +2493,7 @@
       const idx = state.pages.findIndex(p => p.id === id);
       if (idx === -1) return;
       state.pages.splice(idx, 1);
+      state.selectedPageIds.delete(id);
       updateWorkspaceUI();
       showToast('Page deleted');
     }
@@ -2815,12 +2909,16 @@
       showToast('Filters reset');
     }
 
-    function applyFiltersToAllPages() {
+    function applyFiltersToAllPages(returnHome = false) {
       const page = state.pages[state.activePageIndex];
       if (!page) return;
       const snapshot = { ...page.adjustments };
       state.pages.forEach(p => { p.adjustments = { ...snapshot }; });
-      updateWorkspaceUI();
+      if (returnHome) {
+        closeViewer();
+      } else {
+        updateWorkspaceUI();
+      }
       showToast(`Applied filter to all ${state.pages.length} pages`);
     }
 
@@ -4728,8 +4826,13 @@
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     }
 
-    function openSaveModal() {
+    function openSaveModal(requireSelection = false) {
       if (!state.pages.length) { showToast('Add at least one page first'); return; }
+      pruneSelectedPageIds();
+      if (requireSelection && !state.selectedPageIds.size) {
+        showToast('Select at least one page to Save PDF');
+        return;
+      }
       exportFileNameEdited = false;
       setExportFormat(state.exportFormat);
       document.getElementById('exportFileName').value = getNextExportFileName(state.pdfName, state.exportFormat);
@@ -4780,22 +4883,34 @@
       updateExportHints();
     }
 
+    function getPagesToExport() {
+      pruneSelectedPageIds();
+      if (state.selectedPageIds.size > 0) {
+        return state.pages.filter(p => state.selectedPageIds.has(p.id));
+      }
+      return state.pages;
+    }
+
     function updateExportHints() {
-      const count = state.pages.length;
+      const exportPages = getPagesToExport();
+      const count = exportPages.length;
+      const isFilteredSelection = state.selectedPageIds.size > 0 && count < state.pages.length;
       const turbo = document.getElementById('exportTurboToggle')?.checked;
-      document.getElementById('exportPageSummary').textContent = `${count} ${count === 1 ? 'page' : 'pages'} ready`;
+      document.getElementById('exportPageSummary').textContent = isFilteredSelection
+        ? `${count} selected ${count === 1 ? 'page' : 'pages'} ready`
+        : `${count} ${count === 1 ? 'page' : 'pages'} ready`;
       const sizeLabel = state.exportPageFit === 'a4' ? 'A4 Size • ' : '';
       document.getElementById('exportSpeedHint').textContent = state.exportFormat === 'pdf'
         ? `${sizeLabel}${turbo ? 'Turbo Fast-Path ON' : 'Standard compression'}`
         : `${state.exportFormat.toUpperCase()} ${count === 1 ? 'Image' : 'STORE ZIP'}`;
     }
 
-    async function preparePageForExport(page, pageIdx, qCfg, turboMode, imageMime = 'image/jpeg') {
+    async function preparePageForExport(page, pageIdx, qCfg, turboMode, imageMime = 'image/jpeg', totalExportPages = state.pages.length) {
       const decoded = await decodeImageFast(page.baseSrc);
       try {
         const origW = decoded.width;
         const origH = decoded.height;
-        const pnText = getFormattedPageNumber(pageIdx);
+        const pnText = getFormattedPageNumber(pageIdx, totalExportPages);
         const hasFilters = !isDefaultAdjustments(page.adjustments);
         const isJpeg = page.baseSrc.startsWith('data:image/jpeg');
         const maxDim = Math.max(origW, origH);
@@ -4870,8 +4985,10 @@
       state.pdfName = baseName;
       updateWorkspaceUI();
 
+      const exportPages = getPagesToExport();
       const turboMode = document.getElementById('exportTurboToggle').checked;
-      const total = state.pages.length;
+      const total = exportPages.length;
+      if (!total) { showToast('Add at least one page first'); return; }
       const qualityMap = {
         sd:       { scale: 0.7,  jpeg: 0.68, maxDim: 1150 },
         standard: { scale: 1.0,  jpeg: 0.84, maxDim: 1650 },
@@ -4907,7 +5024,7 @@
             if (state.operationCancelled) break;
             updateProgressOverlay({ current: i + 1, total, subtitle: `Embedding page ${i + 1} of ${total}...` });
 
-            const { imgData, width, height } = await preparePageForExport(state.pages[i], i, q, turboMode);
+            const { imgData, width, height } = await preparePageForExport(exportPages[i], i, q, turboMode, 'image/jpeg', total);
             const orientation = width > height ? 'l' : 'p';
 
             if (isA4) {
@@ -4952,7 +5069,7 @@
 
           if (total === 1) {
             updateProgressOverlay({ current: 1, total: 1, subtitle: `Preparing ${ext.toUpperCase()} image...`, pct: 70 });
-            const { imgData } = await preparePageForExport(state.pages[0], 0, q, turboMode, mime);
+            const { imgData } = await preparePageForExport(exportPages[0], 0, q, turboMode, mime, total);
             const res = await fetch(imgData);
             const blob = await res.blob();
             if (!state.operationCancelled) {
@@ -4967,7 +5084,7 @@
             for (let i = 0; i < total; i++) {
               if (state.operationCancelled) break;
               updateProgressOverlay({ current: i + 1, total, subtitle: `Adding ${ext.toUpperCase()} ${i + 1}...`, pct: Math.round(((i + 1) / total) * 85) });
-              const { imgData } = await preparePageForExport(state.pages[i], i, q, turboMode, mime);
+              const { imgData } = await preparePageForExport(exportPages[i], i, q, turboMode, mime, total);
               zip.file(`${fileName}_page_${String(i + 1).padStart(3, '0')}.${ext}`, imgData.split(',')[1], {
                 base64: true,
                 compression: 'STORE'

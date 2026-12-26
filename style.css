@@ -407,6 +407,176 @@
       left: 12px;
     }
 
+    /* Dark Theme: Crop Yellow (#f59e0b / #fbbf24) Button Palette */
+    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn),
+    [data-theme="dark"] label.t-elevated,
+    [data-theme="dark"] label[for="galleryImportInput"],
+    [data-theme="dark"] label[for="nativeCameraCaptureInput"] {
+      background-color: #f59e0b !important;
+      border-color: #fbbf24 !important;
+      color: #0f172a !important;
+      box-shadow: 0 2px 10px rgba(245, 158, 11, 0.25);
+    }
+
+    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn):not(:disabled):hover,
+    [data-theme="dark"] label.t-elevated:hover,
+    [data-theme="dark"] label[for="galleryImportInput"]:hover,
+    [data-theme="dark"] label[for="nativeCameraCaptureInput"]:hover {
+      background-color: #fbbf24 !important;
+      border-color: #fcd34d !important;
+    }
+
+    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn) svg,
+    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn) span,
+    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn) div,
+    [data-theme="dark"] label.t-elevated span,
+    [data-theme="dark"] label.t-elevated svg,
+    [data-theme="dark"] label[for="galleryImportInput"] span,
+    [data-theme="dark"] label[for="galleryImportInput"] svg,
+    [data-theme="dark"] label[for="nativeCameraCaptureInput"] span,
+    [data-theme="dark"] label[for="nativeCameraCaptureInput"] svg {
+      color: #0f172a !important;
+    }
+
+    [data-theme="dark"] button:disabled {
+      opacity: 0.4 !important;
+      cursor: not-allowed !important;
+      box-shadow: none !important;
+    }
+
+    /* Preserve clear active vs unselected distinction on dark-theme choice groups */
+    [data-theme="dark"] .filter-sub-btn.t-elevated,
+    [data-theme="dark"] .export-fmt-btn.t-elevated,
+    [data-theme="dark"] .export-qual-btn.t-elevated,
+    [data-theme="dark"] .export-fit-btn.t-elevated,
+    [data-theme="dark"] #eraserShapeRoundBtn.t-elevated,
+    [data-theme="dark"] #eraserShapeSquareBtn.t-elevated,
+    [data-theme="dark"] #tplTargetFrontBtn.t-text-muted,
+    [data-theme="dark"] #tplTargetLastBtn.t-text-muted {
+      background-color: rgba(245, 158, 11, 0.14) !important;
+      border-color: rgba(251, 191, 36, 0.5) !important;
+      color: #fcd34d !important;
+      box-shadow: none !important;
+    }
+
+    [data-theme="dark"] .filter-sub-btn.t-elevated *,
+    [data-theme="dark"] .export-fmt-btn.t-elevated *,
+    [data-theme="dark"] .export-qual-btn.t-elevated *,
+    [data-theme="dark"] .export-fit-btn.t-elevated *,
+    [data-theme="dark"] #eraserShapeRoundBtn.t-elevated *,
+    [data-theme="dark"] #eraserShapeSquareBtn.t-elevated * {
+      color: #fde68a !important;
+    }
+
+    [data-theme="dark"] .filter-sub-btn.t-elevated:hover,
+    [data-theme="dark"] .export-fmt-btn.t-elevated:hover,
+    [data-theme="dark"] .export-qual-btn.t-elevated:hover,
+    [data-theme="dark"] .export-fit-btn.t-elevated:hover,
+    [data-theme="dark"] #eraserShapeRoundBtn.t-elevated:hover,
+    [data-theme="dark"] #eraserShapeSquareBtn.t-elevated:hover,
+    [data-theme="dark"] #tplTargetFrontBtn.t-text-muted:hover,
+    [data-theme="dark"] #tplTargetLastBtn.t-text-muted:hover {
+      background-color: rgba(245, 158, 11, 0.28) !important;
+    }
+
+    [data-theme="dark"] .camera-mode-btn {
+      background-color: rgba(245, 158, 11, 0.16);
+      border-color: rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+    }
+
+    [data-theme="dark"] .camera-mode-btn.border-emerald-400\/70 {
+      background-color: #f59e0b !important;
+      border-color: #fcd34d !important;
+      color: #0f172a !important;
+    }
+
+    /* Keep Filter Template thumbnails & Dropdown menu items readable in Dark Theme */
+    [data-theme="dark"] #filterTemplatesStrip button {
+      background-color: var(--bg-elevated) !important;
+      border-color: var(--border-strong) !important;
+      box-shadow: none !important;
+    }
+
+    [data-theme="dark"] #filterTemplatesStrip button.border-indigo-500 {
+      background-color: rgba(245, 158, 11, 0.2) !important;
+      border-color: #f59e0b !important;
+    }
+
+    [data-theme="dark"] #filterTemplatesStrip button span {
+      color: var(--text-secondary) !important;
+    }
+
+    [data-theme="dark"] #filterTemplatesStrip button.border-indigo-500 span {
+      color: #fbbf24 !important;
+    }
+
+    [data-theme="dark"] #threeDotsMenu button {
+      background-color: transparent !important;
+      border-color: transparent !important;
+      color: var(--text-primary) !important;
+      box-shadow: none !important;
+    }
+
+    [data-theme="dark"] #threeDotsMenu button span {
+      color: var(--text-primary) !important;
+    }
+
+    [data-theme="dark"] #threeDotsMenu button svg {
+      color: #fbbf24 !important;
+    }
+
+    [data-theme="dark"] #threeDotsMenu button:hover {
+      background-color: rgba(245, 158, 11, 0.18) !important;
+    }
+
+    [data-theme="dark"] #viewerView header button[onclick="openRenameModal()"] {
+      background-color: transparent !important;
+      border-color: transparent !important;
+      box-shadow: none !important;
+    }
+
+    [data-theme="dark"] #viewerView header button[onclick="openRenameModal()"] span,
+    [data-theme="dark"] #viewerView header button[onclick="openRenameModal()"] svg {
+      color: var(--text-primary) !important;
+    }
+
+    [data-theme="dark"] #viewerView header button[onclick="openRenameModal()"]:hover {
+      background-color: rgba(245, 158, 11, 0.18) !important;
+    }
+
+    /* Remove button background color on PDF page card controls */
+    [data-theme="dark"] #pagesContainer button {
+      background-color: transparent !important;
+      border-color: transparent !important;
+      box-shadow: none !important;
+      color: var(--text-muted) !important;
+    }
+
+    [data-theme="dark"] #pagesContainer button:hover {
+      background-color: rgba(245, 158, 11, 0.14) !important;
+      color: #fbbf24 !important;
+    }
+
+    [data-theme="dark"] #pagesContainer button[title="Remove Page"]:hover {
+      background-color: rgba(244, 63, 94, 0.14) !important;
+      color: #fb7185 !important;
+    }
+
+    [data-theme="dark"] input[type="checkbox"] {
+      accent-color: #f59e0b;
+    }
+
+    [data-theme="dark"] .volume-slider::-webkit-slider-thumb {
+      background: #f59e0b;
+      box-shadow: 0 2px 8px rgba(245, 158, 11, 0.45);
+    }
+
+    [data-theme="dark"] .volume-slider::-moz-range-thumb {
+      background: #f59e0b;
+      box-shadow: 0 2px 8px rgba(245, 158, 11, 0.45);
+    }
+
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
