@@ -25,19 +25,7 @@
       { id: 'softdark',    name: 'Soft Dim',     adj: { brightness: 92,  contrast: 115, darkness: 18, colour: 90,  hue: 0,   sharpness: 0  } }
     ];
 
-    const CROP_RATIOS = {
-      original: null,
-      a4: 210 / 297,
-      letter: 8.5 / 11,
-      '1:1': 1,
-      '4:3': 4 / 3,
-      '3:4': 3 / 4,
-      '16:9': 16 / 9,
-      '9:16': 9 / 16,
-      idcard: 85.6 / 53.98
-    };
-
-    const DEFAULT_PDF_NAME = 'RK pdf file';
+    const DEFAULT_PDF_NAME = 'New PDF file';
 
     const state = {
       pdfName: DEFAULT_PDF_NAME,
@@ -54,7 +42,6 @@
       editingTemplatePageId: null,
       cameraStream: null,
       cameraFacing: 'environment',
-      cameraAutoScan: true,
       cameraMultiPage: false,
       cameraCaptureMode: 'document',
       cameraTorchOn: false,
@@ -72,28 +59,6 @@
         fontSize: 16,
         skipFront: false,
         skipLast: false
-      },
-      crop: {
-        sourceImg: null,
-        rawCanvas: null,
-        previewRawCanvas: null,
-        previewCache: {},
-        fromCamera: false,
-        rotation: 0,
-        ratioKey: 'original',
-        aspectRatio: null,
-        enhanceMode: 'crystal',
-        corners: {
-          tl: { x: 0, y: 0 },
-          tr: { x: 1, y: 0 },
-          br: { x: 1, y: 1 },
-          bl: { x: 0, y: 1 }
-        },
-        activeHandle: null,
-        isMovingBox: false,
-        moveStartPtr: null,
-        moveStartCorners: null,
-        startRect: null
       }
     };
 
@@ -303,12 +268,20 @@
     }
 
     function readFileAsArrayBuffer(file) {
+      if (file && typeof file.arrayBuffer === 'function') {
+        return file.arrayBuffer();
+      }
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result);
         reader.onerror = reject;
         reader.readAsArrayBuffer(file);
       });
+    }
+
+    function readFileSliceArrayBuffer(file, maxBytes = 1024) {
+      const slice = file && typeof file.slice === 'function' ? file.slice(0, maxBytes) : file;
+      return readFileAsArrayBuffer(slice);
     }
 
     function loadExternalScript(url) {
@@ -420,14 +393,11 @@
     }
 
     const DEFAULT_CAMERA_RATIO = 9 / 16;
-    const CAMERA_PROGRESS_CIRCUMFERENCE = 2 * Math.PI * 29;
-    const CAMERA_AUTO_STEADY_MS = 850;
-    const CAMERA_LIVE_SCAN_INTERVAL_MS = 120;
     const CAMERA_CAPTURE_MODES = {
-      document: { label: 'Document', ratioKey: 'original', enhanceMode: 'crystal', convertA4: true, idleHint: 'Position full page in view' },
-      idcard:   { label: 'ID Card', ratioKey: 'idcard', enhanceMode: 'crystal', convertA4: false, idleHint: 'Align ID Card within frame' },
-      receipt:  { label: 'Receipt', ratioKey: 'original', enhanceMode: 'bw', convertA4: false, idleHint: 'Align Receipt within frame' },
-      card:     { label: 'Business Card', ratioKey: 'idcard', enhanceMode: 'magic', convertA4: false, idleHint: 'Align Business Card in view' }
+      document: { label: 'Document', enhanceMode: 'crystal', convertA4: true,  idleHint: 'Document • 2× tap max focus' },
+      idcard:   { label: 'ID Card',  enhanceMode: 'crystal', convertA4: false, idleHint: 'ID Card • 2× tap max focus' },
+      receipt:  { label: 'Receipt',  enhanceMode: 'bw',      convertA4: true,  idleHint: 'Receipt • 2× tap max focus' },
+      card:     { label: 'Business Card', enhanceMode: 'magic', convertA4: false, idleHint: 'Business Card • 2× tap max focus' }
     };
     let cameraBatchCount = 0;
     let cameraFocusHwBusy = false;
@@ -435,13 +405,6 @@
     let cameraFocusReticleTimer = null;
     let cameraFocusMaxSettleTimer = null;
     let cameraScanHintTimer = null;
-    let cameraLiveScanTimer = null;
-    let cameraLiveScanCanvas = null;
-    let cameraLiveDetectedQuad = null;
-    let cameraLiveSmoothedQuad = null;
-    let cameraLiveStableSince = 0;
-    let cameraLiveMissStreak = 0;
-    let cameraAutoCaptured = false;
 
     function triggerHapticFeedback(pattern = 22) {
       try {
@@ -456,11 +419,7 @@
     }
 
     function getCameraIdleHint() {
-      const modeCfg = getCameraModeConfig();
-      if (cameraLiveDetectedQuad) {
-        return state.cameraAutoScan ? 'Document found. Remain steady.' : 'Document found. Tap shutter.';
-      }
-      return state.cameraAutoScan ? modeCfg.idleHint : `${modeCfg.label} • 2× tap max focus`;
+      return getCameraModeConfig().idleHint;
     }
 
     function setCameraHintText(text) {
@@ -504,7 +463,6 @@
     function setCameraCaptureMode(mode) {
       if (!CAMERA_CAPTURE_MODES[mode]) return;
       state.cameraCaptureMode = mode;
-      cameraLiveStableSince = 0;
       triggerHapticFeedback(12);
       syncCameraCaptureModeUI();
       flashCameraScanHint(`${CAMERA_CAPTURE_MODES[mode].label} mode`, 1000);
@@ -542,213 +500,6 @@
         state.exportPageFit = 'a4';
         openViewerById(state.pages[state.pages.length - 1].id);
       }
-    }
-
-    function syncCameraAutoScanUI() {
-      const btn = document.getElementById('cameraAutoScanBtn');
-      if (btn) {
-        btn.setAttribute('aria-pressed', state.cameraAutoScan ? 'true' : 'false');
-        btn.className = state.cameraAutoScan
-          ? 'px-2.5 py-1.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/70 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 backdrop-blur-sm transition'
-          : 'px-2.5 py-1.5 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-slate-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 backdrop-blur-sm transition';
-        const dot = btn.firstElementChild;
-        if (dot) {
-          dot.className = state.cameraAutoScan
-            ? 'w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0'
-            : 'w-4 h-4 rounded-full bg-slate-600 text-slate-200 flex items-center justify-center shrink-0';
-        }
-      }
-      if (!state.cameraAutoScan) {
-        cameraLiveStableSince = 0;
-        setCameraAutoProgressRing(0);
-      }
-      if (!cameraScanHintTimer && !isCapturingCamera) {
-        resetCameraScanHint();
-      }
-    }
-
-    function toggleCameraAutoScan() {
-      state.cameraAutoScan = !state.cameraAutoScan;
-      cameraLiveStableSince = 0;
-      syncCameraAutoScanUI();
-      flashCameraScanHint(state.cameraAutoScan ? 'Auto scan on' : 'Manual capture only', 1000);
-    }
-
-    function setCameraAutoProgressRing(progress) {
-      const ring = document.getElementById('cameraAutoProgressRing');
-      if (!ring) return;
-      const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
-      const offset = CAMERA_PROGRESS_CIRCUMFERENCE * (1 - clamped);
-      ring.style.strokeDashoffset = offset.toFixed(2);
-    }
-
-    function buildCornerBracketSvgPath(quad) {
-      const seg = (a, b, len = 0.08) => {
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const d = Math.hypot(dx, dy) || 1;
-        const k = Math.min(0.32, len / d);
-        return { x: (a.x + dx * k) * 1000, y: (a.y + dy * k) * 1000 };
-      };
-      const cornerCmd = (pPrev, p, pNext) => {
-        const s1 = seg(p, pPrev);
-        const s2 = seg(p, pNext);
-        return `M${s1.x.toFixed(1)},${s1.y.toFixed(1)} L${(p.x * 1000).toFixed(1)},${(p.y * 1000).toFixed(1)} L${s2.x.toFixed(1)},${s2.y.toFixed(1)}`;
-      };
-      return [
-        cornerCmd(quad.bl, quad.tl, quad.tr),
-        cornerCmd(quad.tl, quad.tr, quad.br),
-        cornerCmd(quad.tr, quad.br, quad.bl),
-        cornerCmd(quad.br, quad.bl, quad.tl)
-      ].join(' ');
-    }
-
-    function updateCameraLiveDocOverlay(quad, progress = 0) {
-      const svg = document.getElementById('cameraDocOverlaySvg');
-      const fillPoly = document.getElementById('cameraDocQuadFill');
-      const linePoly = document.getElementById('cameraDocQuadOutline');
-      const cornerPath = document.getElementById('cameraDocCornerPaths');
-      const scanDot = document.getElementById('cameraScanDot');
-      const hasQuad = Boolean(quad && isValidConvexQuad(quad));
-      if (svg && fillPoly && linePoly) {
-        if (hasQuad) {
-          const pts = [quad.tl, quad.tr, quad.br, quad.bl]
-            .map(p => `${(p.x * 1000).toFixed(1)},${(p.y * 1000).toFixed(1)}`)
-            .join(' ');
-          fillPoly.setAttribute('points', pts);
-          linePoly.setAttribute('points', pts);
-          if (cornerPath) cornerPath.setAttribute('d', buildCornerBracketSvgPath(quad));
-          svg.classList.remove('hidden');
-        } else {
-          svg.classList.add('hidden');
-          fillPoly.removeAttribute('points');
-          linePoly.removeAttribute('points');
-          if (cornerPath) cornerPath.removeAttribute('d');
-        }
-      }
-      if (scanDot) {
-        scanDot.className = hasQuad
-          ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse shrink-0'
-          : 'w-1.5 h-1.5 rounded-full bg-emerald-400/50 shrink-0';
-      }
-      setCameraAutoProgressRing(state.cameraAutoScan ? progress : 0);
-      if (!cameraScanHintTimer && !isCapturingCamera) {
-        setCameraHintText(getCameraIdleHint());
-      }
-    }
-
-    function resetCameraLiveDocScan(clearCanvas = false) {
-      clearTimeout(cameraLiveScanTimer);
-      cameraLiveScanTimer = null;
-      cameraLiveDetectedQuad = null;
-      cameraLiveSmoothedQuad = null;
-      cameraLiveStableSince = 0;
-      cameraLiveMissStreak = 0;
-      cameraAutoCaptured = false;
-      updateCameraLiveDocOverlay(null, 0);
-      if (clearCanvas && cameraLiveScanCanvas) {
-        freeCanvas(cameraLiveScanCanvas);
-        cameraLiveScanCanvas = null;
-      }
-    }
-
-    function scheduleNextCameraLiveScan() {
-      clearTimeout(cameraLiveScanTimer);
-      cameraLiveScanTimer = null;
-      const modal = document.getElementById('cameraModal');
-      if (!modal || modal.classList.contains('hidden') || !state.cameraStream || isStoppingCameraStream) {
-        return;
-      }
-      cameraLiveScanTimer = setTimeout(runCameraLiveDocScanTick, CAMERA_LIVE_SCAN_INTERVAL_MS);
-    }
-
-    function startCameraLiveDocScan() {
-      resetCameraLiveDocScan(false);
-      scheduleNextCameraLiveScan();
-    }
-
-    function runCameraLiveDocScanTick() {
-      cameraLiveScanTimer = null;
-      const modal = document.getElementById('cameraModal');
-      const video = document.getElementById('cameraVideo');
-      const shell = document.getElementById('cameraShell');
-      const box = document.getElementById('cameraScannerBox');
-      if (!modal || modal.classList.contains('hidden') || !state.cameraStream || isStoppingCameraStream) {
-        return;
-      }
-
-      if (isCapturingCamera || cameraAutoCaptured || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-        scheduleNextCameraLiveScan();
-        return;
-      }
-
-      const targetEl = box || shell || video;
-      const rect = targetEl && targetEl.getBoundingClientRect();
-      const viewRatio = (rect && rect.width && rect.height) ? (rect.width / rect.height) : DEFAULT_CAMERA_RATIO;
-      const cropRect = getCameraVisibleCropRect(video, targetEl, viewRatio);
-      if (!cropRect) {
-        scheduleNextCameraLiveScan();
-        return;
-      }
-
-      if (!cameraLiveScanCanvas) {
-        cameraLiveScanCanvas = document.createElement('canvas');
-      }
-
-      const validRaw = detectDocumentQuadFromSource(
-        video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, 144, cameraLiveScanCanvas, true
-      );
-      const now = performance.now();
-
-      if (validRaw) {
-        cameraLiveMissStreak = 0;
-        const prev = cameraLiveSmoothedQuad;
-        let maxDelta = 0;
-        let smoothed;
-        if (prev) {
-          const alpha = 0.45;
-          smoothed = {
-            tl: { x: prev.tl.x + (validRaw.tl.x - prev.tl.x) * alpha, y: prev.tl.y + (validRaw.tl.y - prev.tl.y) * alpha },
-            tr: { x: prev.tr.x + (validRaw.tr.x - prev.tr.x) * alpha, y: prev.tr.y + (validRaw.tr.y - prev.tr.y) * alpha },
-            br: { x: prev.br.x + (validRaw.br.x - prev.br.x) * alpha, y: prev.br.y + (validRaw.br.y - prev.br.y) * alpha },
-            bl: { x: prev.bl.x + (validRaw.bl.x - prev.bl.x) * alpha, y: prev.bl.y + (validRaw.bl.y - prev.bl.y) * alpha }
-          };
-          maxDelta = Math.max(
-            Math.hypot(validRaw.tl.x - prev.tl.x, validRaw.tl.y - prev.tl.y),
-            Math.hypot(validRaw.tr.x - prev.tr.x, validRaw.tr.y - prev.tr.y),
-            Math.hypot(validRaw.br.x - prev.br.x, validRaw.br.y - prev.br.y),
-            Math.hypot(validRaw.bl.x - prev.bl.x, validRaw.bl.y - prev.bl.y)
-          );
-        } else {
-          smoothed = cloneCorners(validRaw);
-        }
-
-        cameraLiveSmoothedQuad = smoothed;
-        cameraLiveDetectedQuad = smoothed;
-
-        if (!cameraLiveStableSince || maxDelta > 0.085) {
-          cameraLiveStableSince = now;
-        }
-        const elapsed = Math.max(0, now - cameraLiveStableSince);
-        const progress = state.cameraAutoScan ? Math.min(1, elapsed / CAMERA_AUTO_STEADY_MS) : 0;
-        updateCameraLiveDocOverlay(smoothed, progress);
-
-        if (state.cameraAutoScan && progress >= 1) {
-          cameraAutoCaptured = true;
-          captureCameraPhoto(cloneCorners(smoothed));
-          return;
-        }
-      } else {
-        cameraLiveMissStreak++;
-        if (cameraLiveMissStreak >= 3) {
-          cameraLiveDetectedQuad = null;
-          cameraLiveSmoothedQuad = null;
-          cameraLiveStableSince = 0;
-          updateCameraLiveDocOverlay(null, 0);
-        }
-      }
-
-      scheduleNextCameraLiveScan();
     }
 
     function clampCameraFocusLevel(val) {
@@ -1095,9 +846,6 @@
         shell.style.aspectRatio = isDesktopViewport ? '9 / 16' : '';
       }
       if (stage && box) {
-        stage.style.top = '';
-        stage.style.bottom = '';
-        box.style.boxShadow = '';
         const sRect = stage.getBoundingClientRect();
         if (sRect.width > 0 && sRect.height > 0) {
           let boxW = sRect.width;
@@ -1363,7 +1111,6 @@
     async function openCameraModal() {
       resetAppViewportZoom();
       state.cameraTorchOn = false;
-      state.cameraAutoScan = true;
       state.cameraCaptureMode = 'document';
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
@@ -1373,8 +1120,6 @@
       cameraFocusMaxSettleTimer = null;
       isCapturingCamera = false;
       cameraBatchCount = 0;
-      resetCameraLiveDocScan(true);
-      syncCameraAutoScanUI();
       syncCameraCaptureModeUI();
       syncCameraMultiPageUI();
       const reticle = document.getElementById('cameraFocusReticle');
@@ -1456,7 +1201,6 @@
       }
 
       state.cameraFacing = 'environment';
-      state.cameraAutoScan = true;
       state.cameraCaptureMode = 'document';
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
@@ -1563,15 +1307,12 @@
       }
       syncCameraFocusUI();
       syncCameraScannerLayout();
-      syncCameraAutoScanUI();
       resetCameraScanHint();
-      startCameraLiveDocScan();
     }
 
     function stopCameraStream() {
       isStoppingCameraStream = true;
       try {
-        resetCameraLiveDocScan(true);
         state.cameraTorchOn = false;
         if (state.cameraStream) {
           state.cameraStream.getTracks().forEach(t => {
@@ -1583,17 +1324,6 @@
         if (video) {
           try { video.pause(); } catch (_) {}
           video.srcObject = null;
-          video.style.width = '';
-          video.style.height = '';
-          video.style.maxWidth = '';
-          video.style.maxHeight = '';
-          video.style.left = '';
-          video.style.top = '';
-          video.style.right = '';
-          video.style.bottom = '';
-          video.style.objectFit = '';
-          video.style.transform = '';
-          video.style.transformOrigin = '';
           video.style.filter = '';
         }
         cameraFocusHwPending = null;
@@ -1705,7 +1435,52 @@
       return encodeCameraCropCanvas(video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, focusFilter);
     }
 
-    async function captureCameraPhoto(presetCorners = null) {
+    async function addCapturedPhotoAsA4Page(dataUrl, modeCfg = getCameraModeConfig()) {
+      const img = await loadImage(dataUrl);
+      const capCanvas = document.createElement('canvas');
+      let outCanvas = null;
+      try {
+        capCanvas.width = img.naturalWidth;
+        capCanvas.height = img.naturalHeight;
+        const cctx = capCanvas.getContext('2d');
+        if (!cctx) throw new Error('Unable to allocate capture processing buffer.');
+        cctx.drawImage(img, 0, 0);
+
+        const enhanceMode = modeCfg.enhanceMode || 'crystal';
+        if (enhanceMode !== 'original') {
+          enhanceDocumentCanvas(capCanvas, enhanceMode);
+        }
+
+        if (modeCfg.convertA4 !== false) {
+          outCanvas = convertCanvasToA4Sheet(capCanvas);
+        } else {
+          outCanvas = capCanvas;
+        }
+
+        const pageBase = outCanvas.toDataURL('image/jpeg', 0.92);
+        if (!isValidImageDataUrl(pageBase)) {
+          throw new Error('Captured photo could not be encoded.');
+        }
+        const thumbSrc = await generateThumbnail(pageBase);
+        state.exportFormat = 'pdf';
+        state.exportPageFit = 'a4';
+        const newPage = {
+          id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          title: `${modeCfg.label.replace(/\s+/g, '_')}_${state.pages.length + 1}.jpg`,
+          type: 'camera',
+          baseSrc: pageBase,
+          thumbSrc,
+          adjustments: createDefaultAdjustments()
+        };
+        state.pages.push(newPage);
+        return newPage;
+      } finally {
+        if (outCanvas && outCanvas !== capCanvas) freeCanvas(outCanvas);
+        freeCanvas(capCanvas);
+      }
+    }
+
+    async function captureCameraPhoto() {
       if (isCapturingCamera) return;
       const video = document.getElementById('cameraVideo');
       const modal = document.getElementById('cameraModal');
@@ -1715,13 +1490,7 @@
         return;
       }
 
-      const detectedPreset = (presetCorners && isValidConvexQuad(presetCorners))
-        ? cloneCorners(presetCorners)
-        : (cameraLiveDetectedQuad && isValidConvexQuad(cameraLiveDetectedQuad) ? cloneCorners(cameraLiveDetectedQuad) : null);
-
       isCapturingCamera = true;
-      clearTimeout(cameraLiveScanTimer);
-      cameraLiveScanTimer = null;
       const myReqId = cameraStreamReqId;
       const captureBtn = document.getElementById('cameraCaptureBtn');
       const beam = document.getElementById('cameraScannerBeam');
@@ -1736,7 +1505,7 @@
       if (beam) beam.classList.add('is-capturing');
       if (flash) flash.classList.remove('hidden');
       if (successCheck) successCheck.classList.add('hidden');
-      setCameraHintText('Capturing & enhancing...');
+      setCameraHintText('Capturing clear image...');
       triggerHapticFeedback([16, 26, 22]);
 
       const modeCfg = getCameraModeConfig();
@@ -1759,62 +1528,29 @@
         if (successCheck) successCheck.classList.remove('hidden');
         setCameraHintText('✓ Document captured');
 
-        if (state.cameraMultiPage) {
-          const img = await loadImage(dataUrl);
-          const capCanvas = document.createElement('canvas');
-          let outCanvas = null;
-          try {
-            capCanvas.width = img.naturalWidth;
-            capCanvas.height = img.naturalHeight;
-            capCanvas.getContext('2d').drawImage(img, 0, 0);
-            const corners = detectedPreset || detectDocumentQuadFromSource(capCanvas, 0, 0, capCanvas.width, capCanvas.height, 180, null, true) || createFullCorners();
-            const ratioVal = modeCfg.ratioKey !== 'original' ? (CROP_RATIO_MAP[modeCfg.ratioKey] || null) : null;
-            outCanvas = buildEnhancedPageCanvas(capCanvas, corners, modeCfg.enhanceMode, modeCfg.ratioKey, ratioVal, true);
-            const pageBase = outCanvas.toDataURL('image/jpeg', 0.94);
-            const thumbSrc = await generateThumbnail(pageBase);
-            state.exportFormat = 'pdf';
-            state.exportPageFit = 'a4';
-            state.pages.push({
-              id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-              title: `${modeCfg.label.replace(/\s+/g, '_')}_${state.pages.length + 1}.jpg`,
-              type: 'camera',
-              baseSrc: pageBase,
-              thumbSrc,
-              cropEnhanced: modeCfg.enhanceMode !== 'original',
-              adjustments: createDefaultAdjustments()
-            });
-            cameraBatchCount++;
-            await syncExistingTemplatePagesSize();
-            updateWorkspaceUI();
-            syncCameraMultiPageUI();
-          } finally {
-            freeCanvas(capCanvas);
-            if (outCanvas) freeCanvas(outCanvas);
-          }
+        const newPage = await addCapturedPhotoAsA4Page(dataUrl, modeCfg);
+        await syncExistingTemplatePagesSize();
+        updateWorkspaceUI();
 
-          await new Promise(r => setTimeout(r, 260));
+        if (state.cameraMultiPage) {
+          cameraBatchCount++;
+          syncCameraMultiPageUI();
+          await new Promise(r => setTimeout(r, 240));
           if (myReqId !== cameraStreamReqId || (modal && modal.classList.contains('hidden'))) return;
           if (state.cameraFocusMode === 'auto') applyContinuousCameraFocus(activeTrack);
-          resetCameraLiveDocScan(false);
-          startCameraLiveDocScan();
           flashCameraScanHint(`Added Page ${cameraBatchCount} • Scan next`, 1400);
           return;
         }
 
         try { video.pause(); } catch (_) {}
-        await new Promise(r => setTimeout(r, 220));
+        await new Promise(r => setTimeout(r, 200));
         if (myReqId !== cameraStreamReqId || (modal && modal.classList.contains('hidden'))) return;
 
-        // Free heavy live stream buffers before opening cropper canvases, keeping modal as fallback until cropView renders
-        stopCameraStream();
-        await openCropModeForCapture(dataUrl, detectedPreset, modeCfg);
-        if (modal) modal.classList.add('hidden');
+        closeCameraModal();
+        openViewerById(newPage.id);
       } catch (err) {
         console.error('captureCameraPhoto error:', err);
         stopCameraStream();
-        if (document.getElementById('cropView') && !document.getElementById('cropView').classList.contains('hidden')) {
-          closeCropMode();
-        }
         showCameraError((err && err.message) ? err.message : 'Scan failed. Tap Retry Camera or import a photo instead.');
       } finally {
         isCapturingCamera = false;
@@ -1972,6 +1708,29 @@
       if (el) el.click();
     }
 
+    let pendingPageImportAction = null;
+
+    function triggerPageAddAfter(targetIndex) {
+      pendingPageImportAction = { action: 'insertAfter', targetIndex };
+      const el = resetInputValue('pageActionImportInput');
+      if (el) el.click();
+    }
+
+    function triggerPageReplace(targetIndex) {
+      pendingPageImportAction = { action: 'replace', targetIndex };
+      const el = resetInputValue('pageActionImportInput');
+      if (el) el.click();
+    }
+
+    async function handlePageActionFileImport(event) {
+      const inputEl = event.target;
+      const files = Array.from(inputEl.files || []);
+      const pending = pendingPageImportAction || { action: 'append', targetIndex: state.pages.length - 1 };
+      pendingPageImportAction = null;
+      try { inputEl.value = ''; } catch (_) {}
+      await importFilesList(files, pending);
+    }
+
     function triggerNativeCameraCapture() {
       const el = resetInputValue('nativeCameraCaptureInput');
       if (el) el.click();
@@ -1987,7 +1746,10 @@
       try {
         const dataUrl = await importImageFileToDataUrl(file);
         closeCameraModal();
-        await openCropModeForCapture(dataUrl);
+        const newPage = await addCapturedPhotoAsA4Page(dataUrl, getCameraModeConfig());
+        await syncExistingTemplatePagesSize();
+        updateWorkspaceUI();
+        openViewerById(newPage.id);
       } catch (err) {
         console.error('Native camera capture error:', err);
         showToast('Unable to read captured camera photo');
@@ -2134,11 +1896,14 @@
     async function importFilesList(files, opts = {}) {
       if (!files || !files.length) return;
       const fromGallery = Boolean(opts && opts.fromGallery);
+      const action = (opts && opts.action) || 'append';
+      const targetIndex = (opts && typeof opts.targetIndex === 'number') ? opts.targetIndex : (state.pages.length - 1);
+      const targetList = action === 'append' ? state.pages : [];
 
       openProgressOverlay(
-        fromGallery ? 'Importing Gallery Photos...' : 'Importing Files...',
+        fromGallery ? 'Importing Gallery / PDF...' : 'Importing Files...',
         fromGallery
-          ? `Preparing ${files.length} photo${files.length === 1 ? '' : 's'}...`
+          ? `Preparing ${files.length} file${files.length === 1 ? '' : 's'}...`
           : `Processing ${files.length} file(s)...`,
         true
       );
@@ -2155,20 +1920,20 @@
 
           try {
             const isImageExt = ['jpg', 'jpeg', 'jfif', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'avif', 'tif', 'tiff'].includes(ext);
-            let isPdf = !fromGallery && (lowerName.endsWith('.pdf') || mime.includes('pdf'));
+            let isPdf = lowerName.endsWith('.pdf') || mime.includes('pdf');
             let isMagicImage = false;
-            let preBuffer = null;
 
             if (!isPdf && !mime.startsWith('image/') && !isImageExt && ext !== 'docx' && ext !== 'txt') {
               try {
-                preBuffer = await readFileAsArrayBuffer(file);
-                if (!fromGallery && hasPdfMagicBytes(preBuffer)) isPdf = true;
-                else if (hasImageMagicBytes(preBuffer)) isMagicImage = true;
+                // Only inspect the first 1KB header so large PDFs do not double-buffer into RAM
+                const headBuf = await readFileSliceArrayBuffer(file, 1024);
+                if (hasPdfMagicBytes(headBuf)) isPdf = true;
+                else if (hasImageMagicBytes(headBuf)) isMagicImage = true;
               } catch (_) {}
             }
 
             if (isPdf) {
-              const pdfPages = await importPdfFile(file, preBuffer);
+              const pdfPages = await importPdfFile(file, targetList);
               addedCount += pdfPages;
               if (files.length === 1 && pdfPages > 0) {
                 singlePdfSummary = `Imported ${pdfPages} page${pdfPages > 1 ? 's' : ''} from ${file.name}`;
@@ -2185,7 +1950,7 @@
               if (state.operationCancelled) break;
               const thumbSrc = await generateThumbnail(dataUrl);
               if (state.operationCancelled) break;
-              state.pages.push({
+              targetList.push({
                 id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
                 title: label,
                 type: 'image',
@@ -2197,11 +1962,11 @@
               await yieldToMain();
             } else if (ext === 'docx') {
               updateProgressOverlay({ title: 'Converting Word File...', subtitle: file.name, current: i + 1, total: files.length });
-              addedCount += await importDocxFile(file);
+              addedCount += await importDocxFile(file, targetList);
             } else if (ext === 'txt') {
               updateProgressOverlay({ title: 'Paginating Text File...', subtitle: file.name, current: i + 1, total: files.length });
               const text = await file.text();
-              addedCount += await paginateTextToPages(text, file.name, 'word');
+              addedCount += await paginateTextToPages(text, file.name, 'word', targetList);
             } else {
               showToast(`Unsupported file: ${file.name}`);
             }
@@ -2220,10 +1985,32 @@
         closeProgressOverlay();
       }
 
+      let activeSlot = state.activePageIndex;
+      if (action === 'replace' && targetList.length && targetIndex >= 0 && targetIndex < state.pages.length) {
+        state.pages.splice(targetIndex, 1, ...targetList);
+        activeSlot = targetIndex;
+      } else if (action === 'insertAfter' && targetList.length) {
+        const insertPos = Math.max(0, Math.min(state.pages.length, targetIndex + 1));
+        state.pages.splice(insertPos, 0, ...targetList);
+        activeSlot = insertPos;
+      }
+
       await syncExistingTemplatePagesSize();
       updateWorkspaceUI();
+
+      const viewerEl = document.getElementById('viewerView');
+      if (targetList.length && action !== 'append' && viewerEl && !viewerEl.classList.contains('hidden')) {
+        state.activePageIndex = Math.max(0, Math.min(state.pages.length - 1, activeSlot));
+        activeViewerImgCache = { src: null, img: null };
+        renderActiveViewerPage(true);
+      }
+
       if (state.operationCancelled) {
         showToast(`Import cancelled (${addedCount} page${addedCount === 1 ? '' : 's'} kept)`);
+      } else if (action === 'replace' && targetList.length) {
+        showToast(`Replaced page ${targetIndex + 1} (${targetList.length} page${targetList.length > 1 ? 's' : ''})`);
+      } else if (action === 'insertAfter' && targetList.length) {
+        showToast(`Inserted ${targetList.length} page${targetList.length > 1 ? 's' : ''} at position ${Math.min(state.pages.length, targetIndex + 2)}`);
       } else if (singlePdfSummary) {
         showToast(singlePdfSummary);
       } else if (addedCount > 0) {
@@ -2235,78 +2022,120 @@
       }
     }
 
-    async function importPdfFile(file, preBuffer = null) {
+    async function importPdfFile(file, targetList = state.pages) {
       const pdfjsLib = await ensurePdfJsLoaded();
-      const arrayBuffer = preBuffer || (await readFileAsArrayBuffer(file));
-
-      let pdfDoc;
-      try {
-        pdfDoc = await pdfjsLib.getDocument({
-          data: new Uint8Array(arrayBuffer.slice(0)),
-          isEvalSupported: false,
-          useSystemFonts: true
-        }).promise;
-      } catch (firstErr) {
-        if (firstErr && firstErr.name === 'PasswordException') throw firstErr;
-        pdfDoc = await pdfjsLib.getDocument({
-          data: new Uint8Array(arrayBuffer.slice(0)),
-          disableWorker: true,
-          isEvalSupported: false
-        }).promise;
-      }
-
-      const totalPages = pdfDoc.numPages;
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        freeCanvas(canvas);
-        throw new Error('Unable to allocate PDF render canvas.');
-      }
-      let imported = 0;
+      let blobUrl = null;
+      let pdfDoc = null;
 
       try {
-        for (let p = 1; p <= totalPages; p++) {
-          if (state.operationCancelled) break;
-          updateProgressOverlay({
-            title: 'Importing PDF...',
-            subtitle: `Importing PDF: Page ${p} of ${totalPages}...`,
-            current: p,
-            total: totalPages
-          });
-
-          const pdfPage = await pdfDoc.getPage(p);
-          const baseVp = pdfPage.getViewport({ scale: 1 });
-          const maxSide = Math.max(baseVp.width, baseVp.height) || 1;
-          const safeScale = Math.min(1.8, 1800 / maxSide);
-          const vp = pdfPage.getViewport({ scale: safeScale });
-
-          canvas.width = Math.max(1, Math.round(vp.width));
-          canvas.height = Math.max(1, Math.round(vp.height));
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-          await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-          const thumbSrc = await generateThumbnail(dataUrl);
-
-          state.pages.push({
-            id: 'pg_' + Date.now() + '_' + p + '_' + Math.random().toString(36).slice(2, 6),
-            title: totalPages > 1 ? `${file.name} (p.${p})` : file.name,
-            type: 'pdf',
-            baseSrc: dataUrl,
-            thumbSrc,
-            adjustments: createDefaultAdjustments()
-          });
-          imported++;
-          if (p % 2 === 0) await yieldToMain();
+        // Stream heavy PDFs via object URL first to avoid duplicating multi-hundred-MB buffers in JS heap
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          try {
+            blobUrl = URL.createObjectURL(file);
+            pdfDoc = await pdfjsLib.getDocument({
+              url: blobUrl,
+              isEvalSupported: false,
+              useSystemFonts: true,
+              rangeChunkSize: 65536
+            }).promise;
+          } catch (streamErr) {
+            if (streamErr && streamErr.name === 'PasswordException') throw streamErr;
+            pdfDoc = null;
+          }
         }
+
+        if (!pdfDoc) {
+          const arrayBuffer = await readFileAsArrayBuffer(file);
+          try {
+            pdfDoc = await pdfjsLib.getDocument({
+              data: new Uint8Array(arrayBuffer),
+              isEvalSupported: false,
+              useSystemFonts: true
+            }).promise;
+          } catch (firstErr) {
+            if (firstErr && firstErr.name === 'PasswordException') throw firstErr;
+            pdfDoc = await pdfjsLib.getDocument({
+              data: new Uint8Array(arrayBuffer),
+              disableWorker: true,
+              isEvalSupported: false
+            }).promise;
+          }
+        }
+
+        const totalPages = pdfDoc.numPages;
+        // Adaptive render dimensions & quality so heavy multi-page PDFs (50-300+ pages) import cleanly without OOM
+        const targetMaxSide = totalPages > 120 ? 1100 : totalPages > 40 ? 1350 : 1650;
+        const pageJpegQuality = totalPages > 120 ? 0.78 : totalPages > 40 ? 0.84 : 0.90;
+        const thumbMaxW = totalPages > 40 ? 220 : 340;
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          freeCanvas(canvas);
+          throw new Error('Unable to allocate PDF render canvas.');
+        }
+
+        let imported = 0;
+        try {
+          for (let p = 1; p <= totalPages; p++) {
+            if (state.operationCancelled) break;
+            updateProgressOverlay({
+              title: totalPages > 40 ? 'Importing Heavy PDF...' : 'Importing PDF...',
+              subtitle: `Importing PDF: Page ${p} of ${totalPages}...`,
+              current: p,
+              total: totalPages
+            });
+
+            let pdfPage = null;
+            try {
+              pdfPage = await pdfDoc.getPage(p);
+              const baseVp = pdfPage.getViewport({ scale: 1 });
+              const maxSide = Math.max(baseVp.width || 1, baseVp.height || 1, 1);
+              const safeScale = Math.min(1.75, targetMaxSide / maxSide);
+              const vp = pdfPage.getViewport({ scale: safeScale });
+
+              canvas.width = Math.max(1, Math.round(vp.width));
+              canvas.height = Math.max(1, Math.round(vp.height));
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+              await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+              const dataUrl = canvas.toDataURL('image/jpeg', pageJpegQuality);
+              const thumbSrc = await generateThumbnail(dataUrl, thumbMaxW);
+
+              targetList.push({
+                id: 'pg_' + Date.now() + '_' + p + '_' + Math.random().toString(36).slice(2, 6),
+                title: totalPages > 1 ? `${file.name} (p.${p})` : file.name,
+                type: 'pdf',
+                baseSrc: dataUrl,
+                thumbSrc,
+                adjustments: createDefaultAdjustments()
+              });
+              imported++;
+            } catch (pageErr) {
+              console.warn(`PDF page ${p} render warning:`, pageErr);
+            } finally {
+              if (pdfPage && typeof pdfPage.cleanup === 'function') {
+                try { pdfPage.cleanup(); } catch (_) {}
+              }
+            }
+
+            if (totalPages > 15 || p % 2 === 0) await yieldToMain();
+          }
+        } finally {
+          freeCanvas(canvas);
+        }
+        return imported;
       } finally {
-        freeCanvas(canvas);
+        if (pdfDoc && typeof pdfDoc.destroy === 'function') {
+          try { await pdfDoc.destroy(); } catch (_) {}
+        }
+        if (blobUrl) {
+          try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+        }
       }
-      return imported;
     }
 
-    async function importDocxFile(file) {
+    async function importDocxFile(file, targetList = state.pages) {
       const arrayBuffer = await readFileAsArrayBuffer(file);
       let text = '';
       if (window.mammoth) {
@@ -2325,10 +2154,10 @@
           ).join('\n').trim();
         }
       }
-      return paginateTextToPages(text || '(Empty Word Document)', file.name, 'word');
+      return paginateTextToPages(text || '(Empty Word Document)', file.name, 'word', targetList);
     }
 
-    async function paginateTextToPages(rawText, fileName, type) {
+    async function paginateTextToPages(rawText, fileName, type, targetList = state.pages) {
       const pageW = 1240, pageH = 1754;
       const marginX = 95, marginTop = 105, marginBottom = 105;
       const maxWidth = pageW - marginX * 2;
@@ -2380,7 +2209,7 @@
 
           const dataUrl = c.toDataURL('image/jpeg', 0.9);
           const thumbSrc = await generateThumbnail(dataUrl);
-          state.pages.push({
+          targetList.push({
             id: 'pg_' + Date.now() + '_' + p + '_' + Math.random().toString(36).slice(2, 6),
             title: totalPages > 1 ? `${fileName} (p.${p + 1})` : fileName,
             type,
@@ -2395,60 +2224,6 @@
       } finally {
         freeCanvas(c);
       }
-    }
-
-    async function loadSamplePages() {
-      const samples = [
-        { title: 'Invoice_Scan_01.jpg', bg: '#f8fafc', accent: '#4f46e5', heading: 'INVOICE #2026-084', sub: 'DocuScan Enterprise Services', lines: ['Client: Horizon Digital Labs', 'Date: December 4, 2026', 'Amount Due: $2,450.00', 'Status: Approved for Processing'] },
-        { title: 'Project_Brief.docx', bg: '#ffffff', accent: '#059669', heading: 'Q4 Product Roadmap', sub: 'Executive Summary & Milestones', lines: ['1. Mobile-first PDF scanning engine', '2. Real-time 8-point border auto-detection', '3. Mobile Gallery multi-photo import', '4. Fast large-PDF & ZIP export pipeline'] },
-        { title: 'Meeting_Notes.jpg', bg: '#fffbeb', accent: '#d97706', heading: 'Design Review Notes', sub: 'Sprint 14 Action Items', lines: ['• Finalize volume-style filter slider UI', '• Verify touch swipe navigation on mobile', '• Add Roman numeral page number formats', '• Complete QA pass before release'] }
-      ];
-
-      const c = document.createElement('canvas');
-      c.width = 794;
-      c.height = 1123;
-      const ctx = c.getContext('2d');
-      try {
-        if (!ctx) return;
-        for (const s of samples) {
-          ctx.fillStyle = '#cbd5e1';
-          ctx.fillRect(0, 0, c.width, c.height);
-          ctx.fillStyle = s.bg;
-          ctx.fillRect(36, 36, c.width - 72, c.height - 72);
-          ctx.fillStyle = s.accent;
-          ctx.fillRect(36, 36, c.width - 72, 18);
-
-          ctx.fillStyle = '#0f172a';
-          ctx.font = 'bold 42px Inter, sans-serif';
-          ctx.fillText(s.heading, 86, 150);
-          ctx.fillStyle = '#475569';
-          ctx.font = '24px Inter, sans-serif';
-          ctx.fillText(s.sub, 86, 195);
-          ctx.strokeStyle = '#e2e8f0';
-          ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.moveTo(86, 225); ctx.lineTo(708, 225); ctx.stroke();
-
-          ctx.fillStyle = '#1e293b';
-          ctx.font = '24px Inter, sans-serif';
-          s.lines.forEach((line, idx) => ctx.fillText(line, 86, 290 + idx * 62));
-
-          const dataUrl = c.toDataURL('image/jpeg', 0.92);
-          const thumbSrc = await generateThumbnail(dataUrl);
-          state.pages.push({
-            id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            title: s.title,
-            type: 'image',
-            baseSrc: dataUrl,
-            thumbSrc,
-            adjustments: createDefaultAdjustments()
-          });
-        }
-      } finally {
-        freeCanvas(c);
-      }
-      await syncExistingTemplatePagesSize();
-      updateWorkspaceUI();
-      showToast('3 sample pages loaded!');
     }
 
     // =========================================================================
@@ -2558,7 +2333,9 @@
               <div class="flex items-center gap-0.5 shrink-0">
                 <button onclick="event.stopPropagation(); movePage(${idx}, -1)" class="p-1 rounded-lg t-text-muted hover:text-indigo-400 transition" title="Move Back">◀</button>
                 <button onclick="event.stopPropagation(); movePage(${idx}, 1)" class="p-1 rounded-lg t-text-muted hover:text-indigo-400 transition" title="Move Forward">▶</button>
-                <button onclick="event.stopPropagation(); deletePageById('${page.id}')" class="p-1 rounded-lg t-text-muted hover:text-rose-400 transition" title="Delete">✕</button>
+                <button onclick="event.stopPropagation(); triggerPageAddAfter(${idx})" class="p-1 rounded-lg t-text-muted hover:text-emerald-400 font-bold transition" title="Add PDF or Image Page After">+</button>
+                <button onclick="event.stopPropagation(); triggerPageReplace(${idx})" class="p-1 rounded-lg t-text-muted hover:text-sky-400 transition" title="Replace Page (PDF or Image)">↻</button>
+                <button onclick="event.stopPropagation(); deletePageById('${page.id}')" class="p-1 rounded-lg t-text-muted hover:text-rose-400 transition" title="Remove Page">✕</button>
               </div>
             </div>
           `;
@@ -2579,7 +2356,9 @@
             <div class="flex items-center gap-1 shrink-0">
               <button onclick="event.stopPropagation(); movePage(${idx}, -1)" class="px-2 py-1.5 rounded-lg t-elevated border text-xs" title="Move Up">▲</button>
               <button onclick="event.stopPropagation(); movePage(${idx}, 1)" class="px-2 py-1.5 rounded-lg t-elevated border text-xs" title="Move Down">▼</button>
-              <button onclick="event.stopPropagation(); deletePageById('${page.id}')" class="px-2 py-1.5 rounded-lg t-elevated border hover:text-rose-400 text-xs" title="Delete">✕</button>
+              <button onclick="event.stopPropagation(); triggerPageAddAfter(${idx})" class="px-2 py-1.5 rounded-lg t-elevated border hover:text-emerald-400 text-xs font-bold" title="Add PDF or Image Page After">+</button>
+              <button onclick="event.stopPropagation(); triggerPageReplace(${idx})" class="px-2 py-1.5 rounded-lg t-elevated border hover:text-sky-400 text-xs" title="Replace Page (PDF or Image)">↻</button>
+              <button onclick="event.stopPropagation(); deletePageById('${page.id}')" class="px-2 py-1.5 rounded-lg t-elevated border hover:text-rose-400 text-xs" title="Remove Page">✕</button>
             </div>
           `;
         }
@@ -2676,9 +2455,8 @@
       const viewerOpen = !document.getElementById('viewerView').classList.contains('hidden');
       const brightnessOpen = !document.getElementById('brightnessPanel').classList.contains('hidden');
       const eraserOpen = eraserState.active || !document.getElementById('eraserPanel').classList.contains('hidden');
-      const cropOpen = !document.getElementById('cropView').classList.contains('hidden');
 
-      const shouldShow = viewerOpen && state.pages.length > 0 && !brightnessOpen && !eraserOpen && !cropOpen;
+      const shouldShow = viewerOpen && state.pages.length > 0 && !brightnessOpen && !eraserOpen;
       bar.classList.toggle('hidden', !shouldShow);
       const brightBtn = document.getElementById('viewerBrightnessBtn');
       if (brightBtn) {
@@ -3559,1317 +3337,8 @@
     }
 
     // =========================================================================
-    // 10. FREE-CORNER PERSPECTIVE CROP & CRYSTAL-CLEAR DOCUMENT ENGINE
+    // 10. CRYSTAL-CLEAR DOCUMENT ENHANCEMENT & A4 SHEET ENGINE
     // =========================================================================
-    function createFullCorners() {
-      return {
-        tl: { x: 0, y: 0 },
-        tr: { x: 1, y: 0 },
-        br: { x: 1, y: 1 },
-        bl: { x: 0, y: 1 }
-      };
-    }
-
-    function cloneCorners(c) {
-      return {
-        tl: { x: c.tl.x, y: c.tl.y },
-        tr: { x: c.tr.x, y: c.tr.y },
-        br: { x: c.br.x, y: c.br.y },
-        bl: { x: c.bl.x, y: c.bl.y }
-      };
-    }
-
-    function cornersFromRect(x, y, w, h) {
-      return {
-        tl: { x, y },
-        tr: { x: x + w, y },
-        br: { x: x + w, y: y + h },
-        bl: { x, y: y + h }
-      };
-    }
-
-    function getCornerBoundingBox(c = state.crop.corners) {
-      const minX = Math.min(c.tl.x, c.tr.x, c.br.x, c.bl.x);
-      const maxX = Math.max(c.tl.x, c.tr.x, c.br.x, c.bl.x);
-      const minY = Math.min(c.tl.y, c.tr.y, c.br.y, c.bl.y);
-      const maxY = Math.max(c.tl.y, c.tr.y, c.br.y, c.bl.y);
-      return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-    }
-
-    function isValidConvexQuad(c) {
-      const pts = [c.tl, c.tr, c.br, c.bl];
-      for (const p of pts) {
-        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
-        if (p.x < -0.0001 || p.x > 1.0001 || p.y < -0.0001 || p.y > 1.0001) return false;
-      }
-      const cross = (a, b, d) => (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x);
-      for (let i = 0; i < 4; i++) {
-        const a = pts[i];
-        const b = pts[(i + 1) % 4];
-        const d = pts[(i + 2) % 4];
-        if (cross(a, b, d) <= 0.008) return false;
-        if (Math.hypot(b.x - a.x, b.y - a.y) < 0.08) return false;
-      }
-      return true;
-    }
-
-    function pointInQuad(px, py, c = state.crop.corners) {
-      const pts = [c.tl, c.tr, c.br, c.bl];
-      for (let i = 0; i < 4; i++) {
-        const a = pts[i];
-        const b = pts[(i + 1) % 4];
-        const cr = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
-        if (cr < 0) return false;
-      }
-      return true;
-    }
-
-    function showCropError(msg) {
-      const banner = document.getElementById('cropErrorBanner');
-      const msgEl = document.getElementById('cropErrorMsg');
-      if (msgEl && msg) msgEl.textContent = msg;
-      if (banner) banner.classList.remove('hidden');
-    }
-
-    function hideCropError() {
-      const banner = document.getElementById('cropErrorBanner');
-      if (banner) banner.classList.add('hidden');
-    }
-
-    function clearCropPreviewCache() {
-      if (state.crop.previewCache && typeof state.crop.previewCache === 'object') {
-        Object.values(state.crop.previewCache).forEach(freeCanvas);
-      }
-      state.crop.previewCache = {};
-    }
-
-    async function initCropSession(src, fromCamera, defaultEnhance, autoDetectOnOpen) {
-      if (!src) throw new Error('Captured photo is empty.');
-      const img = await loadImage(src);
-      if (!img || !img.naturalWidth || !img.naturalHeight) {
-        throw new Error('Captured image could not be decoded.');
-      }
-      hideCropError();
-      clearCropPreviewCache();
-      freeCanvas(state.crop.rawCanvas);
-      freeCanvas(state.crop.previewRawCanvas);
-
-      state.crop.sourceImg = img;
-      state.crop.rawCanvas = null;
-      state.crop.previewRawCanvas = null;
-      state.crop.previewCache = {};
-      state.crop.fromCamera = fromCamera;
-      state.crop.rotation = 0;
-      state.crop.ratioKey = 'original';
-      state.crop.aspectRatio = null;
-      state.crop.enhanceMode = defaultEnhance;
-      state.crop.corners = createFullCorners();
-      state.crop.activeHandle = null;
-      state.crop.isMovingBox = false;
-      state.crop.moveStartPtr = null;
-      state.crop.moveStartCorners = null;
-      state.crop.startRect = null;
-
-      const backLbl = document.getElementById('cropBackLabel');
-      const titleEl = document.getElementById('cropViewTitle');
-      const applyLbl = document.getElementById('applyCropBtnLabel');
-      if (backLbl) backLbl.textContent = fromCamera ? 'Retake' : 'Back';
-      if (titleEl) titleEl.textContent = fromCamera ? 'Adjust Corners' : 'Crop & Enhance';
-      if (applyLbl) applyLbl.textContent = fromCamera ? 'Add to PDF' : 'Crop';
-
-      document.getElementById('cropView').classList.remove('hidden');
-      syncViewerFilterTemplatesVisibility();
-      renderCropCanvas();
-      syncCropRatioButtons();
-      syncCropEnhanceButtons();
-
-      if (autoDetectOnOpen) {
-        autoDetectDocumentQuad(false);
-      }
-      fitCropCanvasToStage();
-      requestAnimationFrame(fitCropCanvasToStage);
-      updateCropOverlayUI();
-    }
-
-    function computeQuadArea(c) {
-      if (!c) return 0;
-      return 0.5 * Math.abs(
-        (c.tl.x * c.tr.y - c.tr.x * c.tl.y) +
-        (c.tr.x * c.br.y - c.br.x * c.tr.y) +
-        (c.br.x * c.bl.y - c.bl.x * c.br.y) +
-        (c.bl.x * c.tl.y - c.tl.x * c.bl.y)
-      );
-    }
-
-    async function openCropModeForCapture(dataUrl, presetCorners = null, modeCfg = null) {
-      if (eraserState.active) exitEraserMode(false);
-      const cfg = modeCfg || getCameraModeConfig();
-      const validPreset = Boolean(presetCorners && isValidConvexQuad(presetCorners));
-      const usePresetDirectly = validPreset && computeQuadArea(presetCorners) < 0.94;
-      await initCropSession(dataUrl, true, cfg.enhanceMode || 'crystal', !usePresetDirectly);
-      if (usePresetDirectly) {
-        state.crop.corners = cloneCorners(presetCorners);
-        updateCropOverlayUI();
-      } else if (validPreset && computeQuadArea(state.crop.corners) >= 0.995) {
-        state.crop.corners = cloneCorners(presetCorners);
-        updateCropOverlayUI();
-      }
-      if (cfg.ratioKey && cfg.ratioKey !== 'original') {
-        state.crop.ratioKey = cfg.ratioKey;
-        state.crop.aspectRatio = CROP_RATIO_MAP[cfg.ratioKey] || null;
-        syncCropRatioButtons();
-      }
-    }
-
-    async function openCropMode() {
-      const page = state.pages[state.activePageIndex];
-      if (!page) return;
-      if (eraserState.active) exitEraserMode(false);
-      const defaultEnhance = (!page.cropEnhanced && (page.type === 'camera' || page.type === 'image'))
-        ? 'crystal'
-        : 'original';
-      try {
-        await initCropSession(page.baseSrc, false, defaultEnhance, false);
-      } catch (err) {
-        console.error('openCropMode error:', err);
-      }
-    }
-
-    function closeCropMode() {
-      document.getElementById('cropView').classList.add('hidden');
-      hideCropLoupe();
-      hideCropError();
-      state.crop.fromCamera = false;
-      state.crop.sourceImg = null;
-      clearCropPreviewCache();
-      freeCanvas(state.crop.rawCanvas);
-      freeCanvas(state.crop.previewRawCanvas);
-      state.crop.rawCanvas = null;
-      state.crop.previewRawCanvas = null;
-      const cropCanvas = document.getElementById('cropCanvas');
-      if (cropCanvas) freeCanvas(cropCanvas);
-      syncViewerFilterTemplatesVisibility();
-      resetAppViewportZoom();
-    }
-
-    async function handleCropBack() {
-      const wasCamera = state.crop.fromCamera;
-      closeCropMode();
-      if (wasCamera) {
-        await openCameraModal();
-      }
-    }
-
-    function setCropEnhanceMode(mode) {
-      if (!['crystal', 'original', 'magic', 'bw'].includes(mode)) mode = 'crystal';
-      state.crop.enhanceMode = mode;
-      syncCropEnhanceButtons();
-      renderCropPreview();
-    }
-
-    function syncCropEnhanceButtons() {
-      document.querySelectorAll('.crop-enhance-btn').forEach(btn => {
-        const active = btn.dataset.enhance === state.crop.enhanceMode;
-        btn.className = active
-          ? 'crop-enhance-btn shrink-0 px-3 py-1 rounded-xl bg-emerald-600 text-white border border-emerald-500 text-xs font-bold transition'
-          : 'crop-enhance-btn shrink-0 px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs font-semibold transition';
-      });
-    }
-
-    function syncCropRatioButtons() {
-      document.querySelectorAll('.crop-ratio-btn').forEach(btn => {
-        const active = btn.dataset.ratio === state.crop.ratioKey;
-        btn.className = active
-          ? 'crop-ratio-btn shrink-0 px-3 py-1 rounded-xl bg-indigo-600 text-white border border-indigo-500 text-xs font-bold transition'
-          : 'crop-ratio-btn shrink-0 px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs font-semibold transition';
-      });
-    }
-
-    function resetCropCorners() {
-      state.crop.ratioKey = 'original';
-      state.crop.aspectRatio = null;
-      state.crop.corners = createFullCorners();
-      syncCropRatioButtons();
-      updateCropOverlayUI();
-      showToast('Full image corners restored');
-    }
-
-    function getNormalizedAspectRatio() {
-      const targetRatio = state.crop.aspectRatio;
-      if (!targetRatio) return null;
-      const c = document.getElementById('cropCanvas');
-      if (!c || !c.width || !c.height) return null;
-      return targetRatio * (c.height / c.width);
-    }
-
-    function applyAspectRatioBox(targetRatio) {
-      const c = document.getElementById('cropCanvas');
-      if (!c || !c.width || !c.height || !targetRatio) return;
-      const normRatio = targetRatio * (c.height / c.width);
-      const maxSpan = 0.90;
-      let w, h;
-      if (normRatio >= 1) {
-        w = maxSpan;
-        h = w / normRatio;
-        if (h > maxSpan) {
-          h = maxSpan;
-          w = h * normRatio;
-        }
-      } else {
-        h = maxSpan;
-        w = h * normRatio;
-        if (w > maxSpan) {
-          w = maxSpan;
-          h = w / normRatio;
-        }
-      }
-      const x = Math.max(0, (1 - w) / 2);
-      const y = Math.max(0, (1 - h) / 2);
-      state.crop.corners = cornersFromRect(x, y, Math.min(1, w), Math.min(1, h));
-      updateCropOverlayUI();
-    }
-
-    function setCropRatio(key, forceDetect = false) {
-      if (!(key in CROP_RATIOS)) key = 'original';
-      state.crop.ratioKey = key;
-      state.crop.aspectRatio = CROP_RATIOS[key];
-      syncCropRatioButtons();
-
-      if (key === 'original') {
-        if (forceDetect) {
-          autoDetectDocumentQuad(true);
-        } else {
-          state.crop.corners = createFullCorners();
-          updateCropOverlayUI();
-        }
-      } else {
-        applyAspectRatioBox(state.crop.aspectRatio);
-      }
-    }
-
-    function renderCropCanvas() {
-      const img = state.crop.sourceImg;
-      if (!img || !img.naturalWidth || !img.naturalHeight) return;
-      const deg = ((state.crop.rotation % 360) + 360) % 360;
-      const swap = deg === 90 || deg === 270;
-      const rawW = swap ? img.naturalHeight : img.naturalWidth;
-      const rawH = swap ? img.naturalWidth : img.naturalHeight;
-      const maxWorkingDim = 2200;
-      const scale = Math.min(1, maxWorkingDim / Math.max(rawW, rawH, 1));
-
-      clearCropPreviewCache();
-      freeCanvas(state.crop.rawCanvas);
-      freeCanvas(state.crop.previewRawCanvas);
-
-      const rawCanvas = document.createElement('canvas');
-      rawCanvas.width = Math.max(1, Math.round(rawW * scale));
-      rawCanvas.height = Math.max(1, Math.round(rawH * scale));
-      const rctx = rawCanvas.getContext('2d');
-      if (!rctx) throw new Error('Unable to allocate crop working canvas.');
-      rctx.save();
-      rctx.fillStyle = '#ffffff';
-      rctx.fillRect(0, 0, rawCanvas.width, rawCanvas.height);
-      rctx.imageSmoothingEnabled = true;
-      rctx.imageSmoothingQuality = 'high';
-      rctx.translate(rawCanvas.width / 2, rawCanvas.height / 2);
-      rctx.rotate((deg * Math.PI) / 180);
-      const drawW = img.naturalWidth * scale;
-      const drawH = img.naturalHeight * scale;
-      rctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-      rctx.restore();
-      state.crop.rawCanvas = rawCanvas;
-
-      const maxPreviewDim = 1200;
-      const prevScale = Math.min(1, maxPreviewDim / Math.max(rawCanvas.width, rawCanvas.height, 1));
-      const prevCanvas = document.createElement('canvas');
-      prevCanvas.width = Math.max(1, Math.round(rawCanvas.width * prevScale));
-      prevCanvas.height = Math.max(1, Math.round(rawCanvas.height * prevScale));
-      const pctx = prevCanvas.getContext('2d');
-      if (!pctx) throw new Error('Unable to allocate crop preview canvas.');
-      pctx.imageSmoothingEnabled = true;
-      pctx.imageSmoothingQuality = 'high';
-      pctx.drawImage(rawCanvas, 0, 0, prevCanvas.width, prevCanvas.height);
-      state.crop.previewRawCanvas = prevCanvas;
-
-      const c = document.getElementById('cropCanvas');
-      c.width = prevCanvas.width;
-      c.height = prevCanvas.height;
-      renderCropPreview();
-    }
-
-    function renderCropPreview() {
-      const prevRaw = state.crop.previewRawCanvas;
-      const c = document.getElementById('cropCanvas');
-      if (!prevRaw || !c) return;
-      if (c.width !== prevRaw.width || c.height !== prevRaw.height) {
-        c.width = prevRaw.width;
-        c.height = prevRaw.height;
-      }
-
-      const ctx = c.getContext('2d');
-      if (!ctx) return;
-      const mode = state.crop.enhanceMode || 'original';
-      const cacheKey = `${((state.crop.rotation % 360) + 360) % 360}_${mode}`;
-
-      if (mode === 'original') {
-        ctx.drawImage(prevRaw, 0, 0);
-      } else if (state.crop.previewCache && state.crop.previewCache[cacheKey]) {
-        ctx.drawImage(state.crop.previewCache[cacheKey], 0, 0);
-      } else {
-        if (!state.crop.previewCache) state.crop.previewCache = {};
-        const keys = Object.keys(state.crop.previewCache);
-        if (keys.length >= 2) {
-          freeCanvas(state.crop.previewCache[keys[0]]);
-          delete state.crop.previewCache[keys[0]];
-        }
-        const cached = document.createElement('canvas');
-        cached.width = prevRaw.width;
-        cached.height = prevRaw.height;
-        const cctx = cached.getContext('2d');
-        if (cctx) {
-          cctx.drawImage(prevRaw, 0, 0);
-          enhanceDocumentCanvas(cached, mode);
-          state.crop.previewCache[cacheKey] = cached;
-          ctx.drawImage(cached, 0, 0);
-        } else {
-          ctx.drawImage(prevRaw, 0, 0);
-        }
-      }
-
-      fitCropCanvasToStage();
-      updateCropOverlayUI();
-    }
-
-    function fitCropCanvasToStage() {
-      const view = document.getElementById('cropView');
-      if (!view || view.classList.contains('hidden')) return;
-      const stage = document.getElementById('cropStage');
-      const canvas = document.getElementById('cropCanvas');
-      if (!stage || !canvas || !canvas.width || !canvas.height) return;
-
-      const styles = window.getComputedStyle(stage);
-      const padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
-      const padY = (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0);
-      const availW = Math.max(80, stage.clientWidth - padX);
-      const availH = Math.max(80, stage.clientHeight - padY);
-      const scale = Math.min(availW / canvas.width, availH / canvas.height);
-
-      canvas.style.width = `${Math.max(40, Math.floor(canvas.width * scale))}px`;
-      canvas.style.height = `${Math.max(40, Math.floor(canvas.height * scale))}px`;
-      updateCropOverlayUI();
-    }
-
-    function rotateCropCanvas(deltaDeg) {
-      const prev = cloneCorners(state.crop.corners);
-      state.crop.rotation = (state.crop.rotation + deltaDeg + 360) % 360;
-      renderCropCanvas();
-
-      if (state.crop.aspectRatio) {
-        applyAspectRatioBox(state.crop.aspectRatio);
-        return;
-      }
-
-      const normDelta = ((deltaDeg % 360) + 360) % 360;
-      if (normDelta === 90) {
-        state.crop.corners = {
-          tl: { x: 1 - prev.bl.y, y: prev.bl.x },
-          tr: { x: 1 - prev.tl.y, y: prev.tl.x },
-          br: { x: 1 - prev.tr.y, y: prev.tr.x },
-          bl: { x: 1 - prev.br.y, y: prev.br.x }
-        };
-      } else if (normDelta === 270) {
-        state.crop.corners = {
-          tl: { x: prev.tr.y, y: 1 - prev.tr.x },
-          tr: { x: prev.br.y, y: 1 - prev.br.x },
-          br: { x: prev.bl.y, y: 1 - prev.bl.x },
-          bl: { x: prev.tl.y, y: 1 - prev.tl.x }
-        };
-      } else {
-        state.crop.corners = createFullCorners();
-      }
-      if (!isValidConvexQuad(state.crop.corners)) {
-        state.crop.corners = createFullCorners();
-      }
-      updateCropOverlayUI();
-    }
-
-    function fitLineRansac(pts, horizontal) {
-      if (!pts || pts.length < 10) return null;
-      let bestInliers = [];
-      const n = pts.length;
-      const step = Math.max(1, Math.floor(n / 18));
-
-      for (let i = 0; i < n; i += step) {
-        for (let j = i + Math.max(2, Math.floor(n / 6)); j < n; j += step) {
-          const p1 = pts[i], p2 = pts[j];
-          const dx = p2.x - p1.x;
-          const dy = p2.y - p1.y;
-          const len = Math.hypot(dx, dy);
-          if (len < 12) continue;
-
-          if (horizontal) {
-            if (Math.abs(dx) < 1e-3 || Math.abs(dy / dx) > 0.85) continue;
-          } else {
-            if (Math.abs(dy) < 1e-3 || Math.abs(dx / dy) > 0.85) continue;
-          }
-
-          const nx = -dy / len;
-          const ny = dx / len;
-          const c = -(nx * p1.x + ny * p1.y);
-          const inliers = [];
-          for (let k = 0; k < n; k++) {
-            const dist = Math.abs(nx * pts[k].x + ny * pts[k].y + c);
-            if (dist <= 3.0) inliers.push(pts[k]);
-          }
-          if (inliers.length > bestInliers.length) {
-            bestInliers = inliers;
-          }
-        }
-      }
-
-      if (bestInliers.length < Math.max(6, Math.floor(n * 0.30))) return null;
-
-      // Least-squares fit over best inliers (y = m*x + b if horizontal, x = m*y + b if vertical)
-      let s1 = 0, s2 = 0, s11 = 0, s12 = 0;
-      const mCount = bestInliers.length;
-      for (const p of bestInliers) {
-        const u = horizontal ? p.x : p.y;
-        const v = horizontal ? p.y : p.x;
-        s1 += u;
-        s2 += v;
-        s11 += u * u;
-        s12 += u * v;
-      }
-      const denom = mCount * s11 - s1 * s1;
-      if (Math.abs(denom) < 1e-6) return null;
-      const slope = (mCount * s12 - s1 * s2) / denom;
-      const intercept = (s2 - slope * s1) / mCount;
-      if (Math.abs(slope) > 0.85) return null;
-
-      return horizontal
-        ? { a: slope, b: -1, c: intercept }
-        : { a: -1, b: slope, c: intercept };
-    }
-
-    function intersectLines(L1, L2) {
-      if (!L1 || !L2) return null;
-      const det = L1.a * L2.b - L2.a * L1.b;
-      if (Math.abs(det) < 1e-6) return null;
-      return {
-        x: (L1.b * L2.c - L2.b * L1.c) / det,
-        y: (L2.a * L1.c - L1.a * L2.c) / det
-      };
-    }
-
-    function scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, side) {
-      const pts = [];
-      const isTop = side === 'top';
-      const isBot = side === 'bottom';
-      const isLeft = side === 'left';
-      const isHoriz = isTop || isBot;
-
-      const uStart = Math.floor((isHoriz ? sw : sh) * 0.08);
-      const uEnd = Math.ceil((isHoriz ? sw : sh) * 0.92);
-      const span = isHoriz ? sh : sw;
-      const maxDepth = Math.floor(span * 0.46);
-
-      const pix = (x, y) => y * sw + x;
-      const atRay = (u, d) => {
-        if (isTop) return pix(u, d);
-        if (isBot) return pix(u, sh - 1 - d);
-        if (isLeft) return pix(d, u);
-        return pix(sw - 1 - d, u);
-      };
-
-      for (let u = uStart; u <= uEnd; u += 2) {
-        let bestD = -1;
-        let bestScore = 14;
-        let bestWasCleanPaper = false;
-
-        for (let d = 1; d < maxDepth; d++) {
-          const idx = atRay(u, d);
-          const g = grad[idx];
-          if (g <= 7) continue;
-
-          // Average outer desk strip vs inner paper margin strip to suppress desk grain and interior text
-          let oR = 0, oG = 0, oB = 0, oL = 0, oCnt = 0;
-          const oStart = Math.max(0, d - 6);
-          const oEnd = Math.max(0, d - 1);
-          for (let k = oStart; k <= oEnd; k++) {
-            const oi = atRay(u, k);
-            oR += rS[oi]; oG += gS[oi]; oB += bS[oi]; oL += smooth[oi];
-            oCnt++;
-          }
-          let iR = 0, iG = 0, iB = 0, iL = 0, iNoise = 0, iCnt = 0;
-          for (let k = d + 1; k <= Math.min(span - 1, d + 6); k++) {
-            const ii = atRay(u, k);
-            iR += rS[ii]; iG += gS[ii]; iB += bS[ii]; iL += smooth[ii];
-            iNoise += grad[ii];
-            iCnt++;
-          }
-          if (!oCnt || !iCnt) continue;
-
-          oR /= oCnt; oG /= oCnt; oB /= oCnt; oL /= oCnt;
-          iR /= iCnt; iG /= iCnt; iB /= iCnt; iL /= iCnt; iNoise /= iCnt;
-
-          const colorDiff = Math.hypot(iR - oR, iG - oG, iB - oB);
-          if (colorDiff < 11) continue;
-
-          const lumStep = iL - oL;
-          const score = g * 0.65 + colorDiff * 1.1 - iNoise * 0.45 + (lumStep > 4 ? lumStep * 0.35 : 0);
-          if (score > bestScore) {
-            bestScore = score;
-            bestD = d;
-            bestWasCleanPaper = (score > 64 && lumStep > 10 && iNoise < 18);
-          } else if (bestWasCleanPaper && d > bestD + 6) {
-            break;
-          }
-        }
-
-        if (bestD >= 1) {
-          if (isTop) pts.push({ x: u, y: bestD });
-          else if (isBot) pts.push({ x: u, y: sh - 1 - bestD });
-          else if (isLeft) pts.push({ x: bestD, y: u });
-          else pts.push({ x: sw - 1 - bestD, y: u });
-        }
-      }
-      return pts;
-    }
-
-    function detectDocumentQuadFromSource(drawable, sx, sy, srcW, srcH, targetSampleW = 200, reuseCanvas = null, allowFullPageFallback = false) {
-      if (!drawable || !srcW || !srcH) return null;
-      const ownsCanvas = !reuseCanvas;
-      const sample = reuseCanvas || document.createElement('canvas');
-      let detected = null;
-
-      try {
-        const sw = targetSampleW;
-        const sh = Math.max(60, Math.round((srcH / srcW) * sw));
-        if (sample.width !== sw) sample.width = sw;
-        if (sample.height !== sh) sample.height = sh;
-        const sctx = sample.getContext('2d', { willReadFrequently: true });
-        if (!sctx) return null;
-        sctx.drawImage(drawable, sx, sy, srcW, srcH, 0, 0, sw, sh);
-        const rgba = sctx.getImageData(0, 0, sw, sh).data;
-
-        const nPix = sw * sh;
-        const rArr = new Float32Array(nPix);
-        const gArr = new Float32Array(nPix);
-        const bArr = new Float32Array(nPix);
-        const lum = new Float32Array(nPix);
-        for (let i = 0; i < nPix; i++) {
-          const idx = i * 4;
-          const r = rgba[idx], g = rgba[idx + 1], b = rgba[idx + 2];
-          rArr[i] = r; gArr[i] = g; bArr[i] = b;
-          lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-        }
-
-        // 3x3 Gaussian smoothing across R, G, B, and Luminance
-        const rS = new Float32Array(nPix);
-        const gS = new Float32Array(nPix);
-        const bS = new Float32Array(nPix);
-        const smooth = new Float32Array(nPix);
-        for (let y = 0; y < sh; y++) {
-          const y0 = Math.max(0, y - 1), y1 = Math.min(sh - 1, y + 1);
-          for (let x = 0; x < sw; x++) {
-            const x0 = Math.max(0, x - 1), x1 = Math.min(sw - 1, x + 1);
-            const i00 = y0 * sw + x0, i01 = y0 * sw + x, i02 = y0 * sw + x1;
-            const i10 = y * sw + x0,  i11 = y * sw + x,  i12 = y * sw + x1;
-            const i20 = y1 * sw + x0, i21 = y1 * sw + x, i22 = y1 * sw + x1;
-            const o = y * sw + x;
-            smooth[o] = (lum[i00] + 2 * lum[i01] + lum[i02] + 2 * lum[i10] + 4 * lum[i11] + 2 * lum[i12] + lum[i20] + 2 * lum[i21] + lum[i22]) / 16;
-            rS[o] = (rArr[i00] + 2 * rArr[i01] + rArr[i02] + 2 * rArr[i10] + 4 * rArr[i11] + 2 * rArr[i12] + rArr[i20] + 2 * rArr[i21] + rArr[i22]) / 16;
-            gS[o] = (gArr[i00] + 2 * gArr[i01] + gArr[i02] + 2 * gArr[i10] + 4 * gArr[i11] + 2 * gArr[i12] + gArr[i20] + 2 * gArr[i21] + gArr[i22]) / 16;
-            bS[o] = (bArr[i00] + 2 * bArr[i01] + bArr[i02] + 2 * bArr[i10] + 4 * bArr[i11] + 2 * bArr[i12] + bArr[i20] + 2 * bArr[i21] + bArr[i22]) / 16;
-          }
-        }
-
-        // Color-aware edge gradient catches tan/wood vs white paper even at similar gray luminance
-        const grad = new Float32Array(nPix);
-        for (let y = 1; y < sh - 1; y++) {
-          for (let x = 1; x < sw - 1; x++) {
-            const idx = y * sw + x;
-            const rt = idx + 1, lt = idx - 1, dn = idx + sw, up = idx - sw;
-            const gL = Math.hypot(smooth[rt] - smooth[lt], smooth[dn] - smooth[up]);
-            const gR = Math.hypot(rS[rt] - rS[lt], rS[dn] - rS[up]);
-            const gG = Math.hypot(gS[rt] - gS[lt], gS[dn] - gS[up]);
-            const gB = Math.hypot(bS[rt] - bS[lt], bS[dn] - bS[up]);
-            grad[idx] = Math.max(gL, 0.8 * Math.max(gR, gG, gB));
-          }
-        }
-
-        const topPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'top');
-        const botPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'bottom');
-        const leftPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'left');
-        const rightPts = scanDocumentBorderPts(sw, sh, smooth, rS, gS, bS, grad, 'right');
-
-        let Ltop = fitLineRansac(topPts, true);
-        let Lbot = fitLineRansac(botPts, true);
-        let Lleft = fitLineRansac(leftPts, false);
-        let Lright = fitLineRansac(rightPts, false);
-
-        // If 3 document edges are detected cleanly and 1 edge clipped off the frame, close it on that frame edge
-        const foundSides = [Ltop, Lbot, Lleft, Lright].filter(Boolean).length;
-        if (foundSides === 3) {
-          if (!Ltop) Ltop = { a: 0, b: -1, c: 1 };
-          else if (!Lbot) Lbot = { a: 0, b: -1, c: sh - 2 };
-          else if (!Lleft) Lleft = { a: -1, b: 0, c: 1 };
-          else if (!Lright) Lright = { a: -1, b: 0, c: sw - 2 };
-        }
-
-        if (Ltop && Lbot && Lleft && Lright) {
-          const tlPx = intersectLines(Ltop, Lleft);
-          const trPx = intersectLines(Ltop, Lright);
-          const brPx = intersectLines(Lbot, Lright);
-          const blPx = intersectLines(Lbot, Lleft);
-          if (tlPx && trPx && brPx && blPx) {
-            const inRange = p => (p.x / sw) >= -0.14 && (p.x / sw) <= 1.14 && (p.y / sh) >= -0.14 && (p.y / sh) <= 1.14;
-            if (inRange(tlPx) && inRange(trPx) && inRange(brPx) && inRange(blPx)) {
-              const clamp01 = v => Math.min(1, Math.max(0, v));
-              const cand = {
-                tl: { x: clamp01(tlPx.x / sw), y: clamp01(tlPx.y / sh) },
-                tr: { x: clamp01(trPx.x / sw), y: clamp01(trPx.y / sh) },
-                br: { x: clamp01(brPx.x / sw), y: clamp01(brPx.y / sh) },
-                bl: { x: clamp01(blPx.x / sw), y: clamp01(blPx.y / sh) }
-              };
-              const area = computeQuadArea(cand);
-              if (area > 0.12 && area <= 0.996 && isValidConvexQuad(cand)) {
-                detected = cand;
-              }
-            }
-          }
-        }
-
-        // Secondary fallback: use darkest outer corner desk background vs document foreground envelope
-        if (!detected) {
-          const corners = [0, sw - 1, (sh - 1) * sw, sh * sw - 1];
-          let darkIdx = corners[0];
-          for (const ci of corners) {
-            if (smooth[ci] < smooth[darkIdx]) darkIdx = ci;
-          }
-          const bgL = smooth[darkIdx], bgR = rS[darkIdx], bgG = gS[darkIdx], bgB = bS[darkIdx];
-          const cL = smooth[Math.floor(sh / 2) * sw + Math.floor(sw / 2)];
-          if (bgL < 175 && Math.abs(cL - bgL) > 20) {
-            const rowHits = new Int32Array(sh);
-            const colHits = new Int32Array(sw);
-            for (let y = 1; y < sh - 1; y++) {
-              for (let x = 1; x < sw - 1; x++) {
-                const idx = y * sw + x;
-                const dC = Math.hypot(rS[idx] - bgR, gS[idx] - bgG, bS[idx] - bgB);
-                if (dC > 28 || Math.abs(smooth[idx] - bgL) > 20) {
-                  rowHits[y]++;
-                  colHits[x]++;
-                }
-              }
-            }
-            const minColSupport = Math.max(6, Math.floor(sh * 0.18));
-            const minRowSupport = Math.max(6, Math.floor(sw * 0.18));
-            let minX = 0, maxX = sw - 1, minY = 0, maxY = sh - 1;
-            while (minX < sw - 1 && colHits[minX] < minColSupport) minX++;
-            while (maxX > minX && colHits[maxX] < minColSupport) maxX--;
-            while (minY < sh - 1 && rowHits[minY] < minRowSupport) minY++;
-            while (maxY > minY && rowHits[maxY] < minRowSupport) maxY--;
-
-            const bw = (maxX - minX) / sw;
-            const bh = (maxY - minY) / sh;
-            if (bw > 0.25 && bh > 0.25 && bw <= 0.995 && bh <= 0.995) {
-              const cand = cornersFromRect(
-                Math.max(0.005, minX / sw),
-                Math.max(0.005, minY / sh),
-                Math.min(0.99, bw),
-                Math.min(0.99, bh)
-              );
-              if (isValidConvexQuad(cand)) detected = cand;
-            }
-          }
-        }
-
-        // Third pass: responsive full-page camera fallback when indoor paper with text/content fills the frame
-        if (!detected && allowFullPageFallback) {
-          let lumSum = 0;
-          let minL = 255;
-          let maxL = 0;
-          let count = 0;
-          let edgePixels = 0;
-          const x0 = Math.floor(sw * 0.10), x1 = Math.ceil(sw * 0.90);
-          const y0 = Math.floor(sh * 0.10), y1 = Math.ceil(sh * 0.90);
-          for (let y = y0; y < y1; y++) {
-            for (let x = x0; x < x1; x++) {
-              const idx = y * sw + x;
-              const l = lum[idx];
-              lumSum += l;
-              if (l < minL) minL = l;
-              if (l > maxL) maxL = l;
-              if (grad[idx] > 12) edgePixels++;
-              count++;
-            }
-          }
-          const meanLum = count ? (lumSum / count) : 0;
-          const edgeRatio = count ? (edgePixels / count) : 0;
-          const hasTextContrast = (maxL - minL) >= 34;
-          if (meanLum >= 98 && (edgeRatio >= 0.012 || (hasTextContrast && edgeRatio >= 0.006))) {
-            detected = {
-              tl: { x: 0.006, y: 0.006 },
-              tr: { x: 0.994, y: 0.006 },
-              br: { x: 0.994, y: 0.994 },
-              bl: { x: 0.006, y: 0.994 }
-            };
-          }
-        }
-      } catch (_) {} finally {
-        if (ownsCanvas) freeCanvas(sample);
-      }
-
-      return detected;
-    }
-
-    function autoDetectDocumentQuad(showFeedback = true) {
-      const c = state.crop.rawCanvas || document.getElementById('cropCanvas');
-      if (!c || !c.width || !c.height) return false;
-      const detected = detectDocumentQuadFromSource(c, 0, 0, c.width, c.height, 200, null);
-
-      if (detected) {
-        state.crop.corners = detected;
-        updateCropOverlayUI();
-        if (showFeedback) showToast('Document corners auto-detected');
-        return true;
-      }
-
-      if (showFeedback) {
-        state.crop.corners = createFullCorners();
-        updateCropOverlayUI();
-        showToast('No inner border detected — drag corners freely');
-      }
-      return false;
-    }
-
-    function updateCropOverlayUI() {
-      const c = state.crop.corners;
-      const toSvg = p => `${(p.x * 1000).toFixed(2)},${(p.y * 1000).toFixed(2)}`;
-      const polyStr = `${toSvg(c.tl)} ${toSvg(c.tr)} ${toSvg(c.br)} ${toSvg(c.bl)}`;
-
-      const maskPath = document.getElementById('cropMaskPath');
-      const quadFill = document.getElementById('cropQuadFill');
-      const quadOutline = document.getElementById('cropQuadOutline');
-      if (maskPath) {
-        const x0 = (c.tl.x * 1000).toFixed(2), y0 = (c.tl.y * 1000).toFixed(2);
-        const x1 = (c.tr.x * 1000).toFixed(2), y1 = (c.tr.y * 1000).toFixed(2);
-        const x2 = (c.br.x * 1000).toFixed(2), y2 = (c.br.y * 1000).toFixed(2);
-        const x3 = (c.bl.x * 1000).toFixed(2), y3 = (c.bl.y * 1000).toFixed(2);
-        maskPath.setAttribute('d', `M0,0 H1000 V1000 H0 Z M${x0},${y0} L${x1},${y1} L${x2},${y2} L${x3},${y3} Z`);
-      }
-      if (quadFill) quadFill.setAttribute('points', polyStr);
-      if (quadOutline) quadOutline.setAttribute('points', polyStr);
-
-      const lerpPt = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-      const setLine = (id, p1, p2) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.setAttribute('x1', (p1.x * 1000).toFixed(2));
-        el.setAttribute('y1', (p1.y * 1000).toFixed(2));
-        el.setAttribute('x2', (p2.x * 1000).toFixed(2));
-        el.setAttribute('y2', (p2.y * 1000).toFixed(2));
-      };
-      setLine('cropGridH1', lerpPt(c.tl, c.bl, 1 / 3), lerpPt(c.tr, c.br, 1 / 3));
-      setLine('cropGridH2', lerpPt(c.tl, c.bl, 2 / 3), lerpPt(c.tr, c.br, 2 / 3));
-      setLine('cropGridV1', lerpPt(c.tl, c.tr, 1 / 3), lerpPt(c.bl, c.br, 1 / 3));
-      setLine('cropGridV2', lerpPt(c.tl, c.tr, 2 / 3), lerpPt(c.bl, c.br, 2 / 3));
-
-      const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-      const handleCoords = {
-        tl: c.tl,
-        t: mid(c.tl, c.tr),
-        tr: c.tr,
-        r: mid(c.tr, c.br),
-        br: c.br,
-        b: mid(c.br, c.bl),
-        bl: c.bl,
-        l: mid(c.bl, c.tl)
-      };
-
-      document.querySelectorAll('.crop-handle').forEach(el => {
-        const pt = handleCoords[el.dataset.handle];
-        if (pt) {
-          el.style.left = `${pt.x * 100}%`;
-          el.style.top = `${pt.y * 100}%`;
-        }
-      });
-    }
-
-    function updateCropLoupe(normPt, clientX) {
-      const loupe = document.getElementById('cropLoupe');
-      const src = document.getElementById('cropCanvas');
-      const stage = document.getElementById('cropStage');
-      if (!loupe || !src || !stage || !src.width || !src.height) return;
-
-      const stageRect = stage.getBoundingClientRect();
-      const loupeSize = loupe.offsetWidth || 112;
-      const placeRight = clientX < stageRect.left + stageRect.width / 2;
-      loupe.style.top = `${Math.round(stageRect.top + 12)}px`;
-      loupe.style.left = placeRight
-        ? `${Math.round(stageRect.right - loupeSize - 12)}px`
-        : `${Math.round(stageRect.left + 12)}px`;
-      loupe.classList.remove('hidden');
-
-      const lw = loupe.width;
-      const lh = loupe.height;
-      const lctx = loupe.getContext('2d');
-      lctx.fillStyle = '#0f172a';
-      lctx.fillRect(0, 0, lw, lh);
-
-      const sampleSpan = Math.max(48, Math.round(Math.min(src.width, src.height) * 0.14));
-      const cx = normPt.x * src.width;
-      const cy = normPt.y * src.height;
-      const rawSx = cx - sampleSpan / 2;
-      const rawSy = cy - sampleSpan / 2;
-      const csx = Math.max(0, rawSx);
-      const csy = Math.max(0, rawSy);
-      const cex = Math.min(src.width, rawSx + sampleSpan);
-      const cey = Math.min(src.height, rawSy + sampleSpan);
-      const csw = cex - csx;
-      const csh = cey - csy;
-      if (csw > 0 && csh > 0) {
-        const dx = ((csx - rawSx) / sampleSpan) * lw;
-        const dy = ((csy - rawSy) / sampleSpan) * lh;
-        const dw = (csw / sampleSpan) * lw;
-        const dh = (csh / sampleSpan) * lh;
-        lctx.imageSmoothingEnabled = true;
-        lctx.imageSmoothingQuality = 'high';
-        lctx.drawImage(src, csx, csy, csw, csh, dx, dy, dw, dh);
-      }
-
-      // Precision crosshair
-      lctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
-      lctx.lineWidth = 2;
-      lctx.beginPath();
-      lctx.moveTo(lw / 2 - 14, lh / 2);
-      lctx.lineTo(lw / 2 + 14, lh / 2);
-      lctx.moveTo(lw / 2, lh / 2 - 14);
-      lctx.lineTo(lw / 2, lh / 2 + 14);
-      lctx.stroke();
-
-      lctx.fillStyle = '#ffffff';
-      lctx.beginPath();
-      lctx.arc(lw / 2, lh / 2, 3, 0, Math.PI * 2);
-      lctx.fill();
-    }
-
-    function hideCropLoupe() {
-      const loupe = document.getElementById('cropLoupe');
-      if (loupe) loupe.classList.add('hidden');
-    }
-
-    function moveCornerSafely(key, nx, ny) {
-      const clampedX = Math.min(1, Math.max(0, nx));
-      const clampedY = Math.min(1, Math.max(0, ny));
-      const old = state.crop.corners[key];
-
-      const test = candidate => {
-        const next = cloneCorners(state.crop.corners);
-        next[key] = candidate;
-        return isValidConvexQuad(next) ? next : null;
-      };
-
-      let valid = test({ x: clampedX, y: clampedY });
-      if (valid) { state.crop.corners = valid; return; }
-
-      valid = test({ x: clampedX, y: old.y });
-      if (valid) { state.crop.corners = valid; return; }
-
-      valid = test({ x: old.x, y: clampedY });
-      if (valid) { state.crop.corners = valid; return; }
-
-      let lo = 0, hi = 1, best = null;
-      for (let i = 0; i < 8; i++) {
-        const midT = (lo + hi) / 2;
-        const cand = test({
-          x: old.x + (clampedX - old.x) * midT,
-          y: old.y + (clampedY - old.y) * midT
-        });
-        if (cand) { best = cand; lo = midT; }
-        else { hi = midT; }
-      }
-      if (best) state.crop.corners = best;
-    }
-
-    function moveEdgeSafely(edgeKey, dx, dy) {
-      const base = state.crop.moveStartCorners;
-      if (!base) return;
-      const pairMap = { t: ['tl', 'tr'], r: ['tr', 'br'], b: ['br', 'bl'], l: ['bl', 'tl'] };
-      const pair = pairMap[edgeKey];
-      if (!pair) return;
-
-      const tryScale = t => {
-        const next = cloneCorners(base);
-        for (const k of pair) {
-          next[k] = {
-            x: Math.min(1, Math.max(0, base[k].x + dx * t)),
-            y: Math.min(1, Math.max(0, base[k].y + dy * t))
-          };
-        }
-        return isValidConvexQuad(next) ? next : null;
-      };
-
-      let valid = tryScale(1);
-      if (valid) { state.crop.corners = valid; return; }
-
-      let lo = 0, hi = 1, best = null;
-      for (let i = 0; i < 8; i++) {
-        const m = (lo + hi) / 2;
-        const cand = tryScale(m);
-        if (cand) { best = cand; lo = m; }
-        else { hi = m; }
-      }
-      if (best) state.crop.corners = best;
-    }
-
-    function initCropHandles() {
-      const stage = document.getElementById('cropStage');
-      if (stage && typeof ResizeObserver === 'function') {
-        const ro = new ResizeObserver(() => fitCropCanvasToStage());
-        ro.observe(stage);
-      }
-      window.addEventListener('resize', fitCropCanvasToStage);
-
-      const overlaySvg = document.getElementById('cropOverlaySvg');
-
-      const startBoxMove = e => {
-        e.preventDefault();
-        try { overlaySvg.setPointerCapture(e.pointerId); } catch (_) {}
-        state.crop.isMovingBox = true;
-        state.crop.activeHandle = null;
-        state.crop.startRect = document.getElementById('cropCanvas').getBoundingClientRect();
-        state.crop.moveStartPtr = { x: e.clientX, y: e.clientY };
-        state.crop.moveStartCorners = cloneCorners(state.crop.corners);
-      };
-
-      // Mobile-friendly proximity grab: corners get priority before whole-quad move
-      if (overlaySvg) {
-        overlaySvg.addEventListener('pointerdown', e => {
-          if (state.crop.activeHandle || state.crop.isMovingBox) return;
-          const rect = document.getElementById('cropCanvas').getBoundingClientRect();
-          if (!rect || !rect.width || !rect.height) return;
-          const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-          const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
-
-          const c = state.crop.corners;
-          let bestKey = null, bestPxDist = 32;
-          for (const k of ['tl', 'tr', 'br', 'bl']) {
-            const pxDist = Math.hypot((c[k].x - nx) * rect.width, (c[k].y - ny) * rect.height);
-            if (pxDist < bestPxDist) {
-              bestPxDist = pxDist;
-              bestKey = k;
-            }
-          }
-          if (bestKey) {
-            e.preventDefault();
-            try { overlaySvg.setPointerCapture(e.pointerId); } catch (_) {}
-            state.crop.activeHandle = bestKey;
-            state.crop.startRect = rect;
-            state.crop.moveStartPtr = { x: e.clientX, y: e.clientY };
-            state.crop.moveStartCorners = cloneCorners(state.crop.corners);
-            updateCropLoupe(state.crop.corners[bestKey], e.clientX);
-          } else if (pointInQuad(nx, ny)) {
-            startBoxMove(e);
-          }
-        });
-
-        overlaySvg.addEventListener('pointermove', e => {
-          if (state.crop.isMovingBox) {
-            const rect = state.crop.startRect;
-            if (!rect || !rect.width || !rect.height) return;
-            const sc = state.crop.moveStartCorners;
-            const bb = getCornerBoundingBox(sc);
-            let dx = (e.clientX - state.crop.moveStartPtr.x) / rect.width;
-            let dy = (e.clientY - state.crop.moveStartPtr.y) / rect.height;
-            dx = Math.max(-bb.x, Math.min(1 - (bb.x + bb.w), dx));
-            dy = Math.max(-bb.y, Math.min(1 - (bb.y + bb.h), dy));
-            state.crop.corners = {
-              tl: { x: sc.tl.x + dx, y: sc.tl.y + dy },
-              tr: { x: sc.tr.x + dx, y: sc.tr.y + dy },
-              br: { x: sc.br.x + dx, y: sc.br.y + dy },
-              bl: { x: sc.bl.x + dx, y: sc.bl.y + dy }
-            };
-            updateCropOverlayUI();
-          } else if (state.crop.activeHandle) {
-            applyHandlePointerMove(e, state.crop.activeHandle);
-          }
-        });
-
-        const endOverlayDrag = e => {
-          if (state.crop.isMovingBox) {
-            state.crop.isMovingBox = false;
-          }
-          if (state.crop.activeHandle) {
-            state.crop.activeHandle = null;
-            hideCropLoupe();
-          }
-          try { overlaySvg.releasePointerCapture(e.pointerId); } catch (_) {}
-        };
-        overlaySvg.addEventListener('pointerup', endOverlayDrag);
-        overlaySvg.addEventListener('pointercancel', endOverlayDrag);
-      }
-
-      function applyHandlePointerMove(e, h) {
-        const rect = state.crop.startRect;
-        if (!rect || !rect.width || !rect.height) return;
-
-        const nx = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-        const ny = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
-        const normRatio = getNormalizedAspectRatio();
-
-        if (!normRatio) {
-          if (h === 'tl' || h === 'tr' || h === 'br' || h === 'bl') {
-            moveCornerSafely(h, nx, ny);
-            updateCropLoupe(state.crop.corners[h], e.clientX);
-          } else {
-            const dx = (e.clientX - state.crop.moveStartPtr.x) / rect.width;
-            const dy = (e.clientY - state.crop.moveStartPtr.y) / rect.height;
-            moveEdgeSafely(h, dx, dy);
-          }
-          updateCropOverlayUI();
-          return;
-        }
-
-        // Aspect-ratio locked rectangle mode
-        const minSize = 0.10;
-        const b = getCornerBoundingBox(state.crop.corners);
-        let left = b.x, top = b.y, right = b.x + b.w, bottom = b.y + b.h;
-        const minW = Math.max(minSize, minSize * normRatio);
-        const minH = minW / normRatio;
-
-        if (h.length === 2) {
-          const isW = h.includes('l');
-          const isN = h.includes('t');
-          const anchorX = isW ? right : left;
-          const anchorY = isN ? bottom : top;
-          const maxW = isW ? anchorX : (1 - anchorX);
-          const maxH = isN ? anchorY : (1 - anchorY);
-
-          let desiredW = Math.max(0, isW ? (anchorX - nx) : (nx - anchorX));
-          let desiredH = desiredW / normRatio;
-          if (desiredW < minW) { desiredW = minW; desiredH = minH; }
-          if (desiredW > maxW) { desiredW = maxW; desiredH = desiredW / normRatio; }
-          if (desiredH > maxH) { desiredH = maxH; desiredW = desiredH * normRatio; }
-
-          if (desiredW > 0.04 && desiredH > 0.04) {
-            left = isW ? anchorX - desiredW : anchorX;
-            top = isN ? anchorY - desiredH : anchorY;
-            state.crop.corners = cornersFromRect(Math.max(0, left), Math.max(0, top), Math.min(1, desiredW), Math.min(1, desiredH));
-            updateCropLoupe(state.crop.corners[h], e.clientX);
-          }
-        } else if (h === 'r' || h === 'l') {
-          const anchorX = h === 'l' ? right : left;
-          const centerY = (top + bottom) / 2;
-          const maxW = h === 'l' ? anchorX : (1 - anchorX);
-          const maxH = Math.min(centerY, 1 - centerY) * 2;
-
-          let desiredW = Math.max(0, h === 'l' ? (anchorX - nx) : (nx - anchorX));
-          let desiredH = desiredW / normRatio;
-          if (desiredW < minW) { desiredW = minW; desiredH = minH; }
-          if (desiredW > maxW) { desiredW = maxW; desiredH = desiredW / normRatio; }
-          if (desiredH > maxH) { desiredH = maxH; desiredW = desiredH * normRatio; }
-
-          if (desiredW > 0.04 && desiredH > 0.04) {
-            left = h === 'l' ? anchorX - desiredW : anchorX;
-            top = Math.max(0, Math.min(1 - desiredH, centerY - desiredH / 2));
-            state.crop.corners = cornersFromRect(Math.max(0, left), top, desiredW, desiredH);
-          }
-        } else if (h === 't' || h === 'b') {
-          const anchorY = h === 't' ? bottom : top;
-          const centerX = (left + right) / 2;
-          const maxH = h === 't' ? anchorY : (1 - anchorY);
-          const maxW = Math.min(centerX, 1 - centerX) * 2;
-
-          let desiredH = Math.max(0, h === 't' ? (anchorY - ny) : (ny - anchorY));
-          let desiredW = desiredH * normRatio;
-          if (desiredH < minH) { desiredH = minH; desiredW = minW; }
-          if (desiredH > maxH) { desiredH = maxH; desiredW = desiredH * normRatio; }
-          if (desiredW > maxW) { desiredW = maxW; desiredH = desiredW / normRatio; }
-
-          if (desiredW > 0.04 && desiredH > 0.04) {
-            top = h === 't' ? anchorY - desiredH : anchorY;
-            left = Math.max(0, Math.min(1 - desiredW, centerX - desiredW / 2));
-            state.crop.corners = cornersFromRect(left, Math.max(0, top), desiredW, desiredH);
-          }
-        }
-        updateCropOverlayUI();
-      }
-
-      document.querySelectorAll('.crop-handle').forEach(handle => {
-        handle.addEventListener('pointerdown', e => {
-          e.preventDefault();
-          e.stopPropagation();
-          try { handle.setPointerCapture(e.pointerId); } catch (_) {}
-          state.crop.activeHandle = handle.dataset.handle;
-          state.crop.isMovingBox = false;
-          state.crop.startRect = document.getElementById('cropCanvas').getBoundingClientRect();
-          state.crop.moveStartPtr = { x: e.clientX, y: e.clientY };
-          state.crop.moveStartCorners = cloneCorners(state.crop.corners);
-          if (['tl', 'tr', 'br', 'bl'].includes(state.crop.activeHandle)) {
-            updateCropLoupe(state.crop.corners[state.crop.activeHandle], e.clientX);
-          }
-        });
-
-        handle.addEventListener('pointermove', e => {
-          if (!state.crop.activeHandle || state.crop.activeHandle !== handle.dataset.handle) return;
-          applyHandlePointerMove(e, handle.dataset.handle);
-        });
-
-        const endHandle = e => {
-          if (state.crop.activeHandle === handle.dataset.handle) {
-            state.crop.activeHandle = null;
-            hideCropLoupe();
-            try { handle.releasePointerCapture(e.pointerId); } catch (_) {}
-          }
-        };
-        handle.addEventListener('pointerup', endHandle);
-        handle.addEventListener('pointercancel', endHandle);
-      });
-    }
-
-    function perspectiveWarpCanvas(srcCanvas, corners, targetRatio = null) {
-      if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) {
-        throw new Error('Source image buffer is unavailable.');
-      }
-      const srcW = srcCanvas.width;
-      const srcH = srcCanvas.height;
-      const p0 = { x: corners.tl.x * srcW, y: corners.tl.y * srcH };
-      const p1 = { x: corners.tr.x * srcW, y: corners.tr.y * srcH };
-      const p2 = { x: corners.br.x * srcW, y: corners.br.y * srcH };
-      const p3 = { x: corners.bl.x * srcW, y: corners.bl.y * srcH };
-
-      const isAxisRect =
-        Math.abs(p0.x - p3.x) < 1.5 &&
-        Math.abs(p1.x - p2.x) < 1.5 &&
-        Math.abs(p0.y - p1.y) < 1.5 &&
-        Math.abs(p3.y - p2.y) < 1.5;
-
-      const maxOutDim = 2200;
-
-      if (isAxisRect) {
-        const sx = Math.max(0, Math.round(Math.min(p0.x, p3.x)));
-        const sy = Math.max(0, Math.round(Math.min(p0.y, p1.y)));
-        const sw = Math.max(20, Math.min(srcW - sx, Math.round(Math.max(p1.x, p2.x) - sx)));
-        const sh = Math.max(20, Math.min(srcH - sy, Math.round(Math.max(p3.y, p2.y) - sy)));
-        const scale = Math.min(1, maxOutDim / Math.max(sw, sh, 1));
-        const outW = Math.max(20, Math.round(sw * scale));
-        const outH = Math.max(20, Math.round(sh * scale));
-
-        const out = document.createElement('canvas');
-        out.width = outW;
-        out.height = outH;
-        const octx = out.getContext('2d');
-        if (!octx) {
-          freeCanvas(out);
-          throw new Error('Unable to allocate crop output buffer.');
-        }
-        octx.fillStyle = '#ffffff';
-        octx.fillRect(0, 0, outW, outH);
-        octx.imageSmoothingEnabled = true;
-        octx.imageSmoothingQuality = 'high';
-        octx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
-        return out;
-      }
-
-      const wTop = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-      const wBot = Math.hypot(p2.x - p3.x, p2.y - p3.y);
-      const hLeft = Math.hypot(p3.x - p0.x, p3.y - p0.y);
-      const hRight = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-
-      let rawW = Math.max(20, Math.max(wTop, wBot));
-      let rawH = Math.max(20, Math.max(hLeft, hRight));
-      if (targetRatio) {
-        rawH = Math.max(20, rawW / targetRatio);
-      }
-
-      const outScale = Math.min(1, maxOutDim / Math.max(rawW, rawH, 1));
-      const outW = Math.max(20, Math.round(rawW * outScale));
-      const outH = Math.max(20, Math.round(rawH * outScale));
-
-      // Heckbert projective mapping from unit square [0,1]^2 -> quad (p0,p1,p2,p3)
-      const dx1 = p1.x - p2.x, dx2 = p3.x - p2.x, sumX = p0.x - p1.x + p2.x - p3.x;
-      const dy1 = p1.y - p2.y, dy2 = p3.y - p2.y, sumY = p0.y - p1.y + p2.y - p3.y;
-      const denom = dx1 * dy2 - dx2 * dy1;
-      let g = 0, h = 0;
-      if (Math.abs(denom) > 1e-7 && (Math.abs(sumX) > 1e-6 || Math.abs(sumY) > 1e-6)) {
-        g = (sumX * dy2 - sumY * dx2) / denom;
-        h = (dx1 * sumY - dy1 * sumX) / denom;
-      }
-      const a = p1.x - p0.x + g * p1.x;
-      const b = p3.x - p0.x + h * p3.x;
-      const c = p0.x;
-      const d = p1.y - p0.y + g * p1.y;
-      const e = p3.y - p0.y + h * p3.y;
-      const f = p0.y;
-
-      const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
-      if (!sctx) throw new Error('Unable to read source crop canvas.');
-      const srcData = sctx.getImageData(0, 0, srcW, srcH).data;
-      const out = document.createElement('canvas');
-      out.width = outW;
-      out.height = outH;
-      const octx = out.getContext('2d');
-      if (!octx) {
-        freeCanvas(out);
-        throw new Error('Unable to allocate crop output buffer.');
-      }
-      const outImg = octx.createImageData(outW, outH);
-      const dst = outImg.data;
-
-      const maxSX = srcW - 1;
-      const maxSY = srcH - 1;
-      const invW = outW > 1 ? 1 / (outW - 1) : 0;
-      const invH = outH > 1 ? 1 / (outH - 1) : 0;
-
-      for (let oy = 0; oy < outH; oy++) {
-        const v = oy * invH;
-        const bv = b * v + c;
-        const ev = e * v + f;
-        const hv = h * v + 1;
-        const rowOffset = oy * outW * 4;
-
-        for (let ox = 0; ox < outW; ox++) {
-          const u = ox * invW;
-          const wDen = g * u + hv;
-          const invDen = wDen > 1e-6 ? 1 / wDen : 1;
-          let sx = (a * u + bv) * invDen;
-          let sy = (d * u + ev) * invDen;
-
-          if (sx < 0) sx = 0; else if (sx > maxSX) sx = maxSX;
-          if (sy < 0) sy = 0; else if (sy > maxSY) sy = maxSY;
-
-          const x0 = sx | 0;
-          const y0 = sy | 0;
-          const x1 = x0 < maxSX ? x0 + 1 : maxSX;
-          const y1 = y0 < maxSY ? y0 + 1 : maxSY;
-          const fx = sx - x0;
-          const fy = sy - y0;
-          const ifx = 1 - fx;
-          const ify = 1 - fy;
-
-          const i00 = (y0 * srcW + x0) * 4;
-          const i10 = (y0 * srcW + x1) * 4;
-          const i01 = (y1 * srcW + x0) * 4;
-          const i11 = (y1 * srcW + x1) * 4;
-
-          const w00 = ifx * ify;
-          const w10 = fx * ify;
-          const w01 = ifx * fy;
-          const w11 = fx * fy;
-
-          const di = rowOffset + ox * 4;
-          dst[di]     = srcData[i00]     * w00 + srcData[i10]     * w10 + srcData[i01]     * w01 + srcData[i11]     * w11;
-          dst[di + 1] = srcData[i00 + 1] * w00 + srcData[i10 + 1] * w10 + srcData[i01 + 1] * w01 + srcData[i11 + 1] * w11;
-          dst[di + 2] = srcData[i00 + 2] * w00 + srcData[i10 + 2] * w10 + srcData[i01 + 2] * w01 + srcData[i11 + 2] * w11;
-          dst[di + 3] = 255;
-        }
-      }
-
-      octx.putImageData(outImg, 0, 0);
-      return out;
-    }
-
     function enhanceDocumentCanvas(canvas, mode) {
       if (!canvas || mode === 'original') return canvas;
       const w = canvas.width;
@@ -5151,117 +3620,6 @@
         octx.drawImage(srcCanvas, 0, 0, srcCanvas.width, srcCanvas.height, drawX, drawY, drawW, drawH);
       }
       return out;
-    }
-
-    function buildEnhancedPageCanvas(srcCanvas, corners, enhanceMode, ratioKey, aspectRatio, fromCamera) {
-      const convertToA4 = fromCamera &&
-        (!ratioKey || ratioKey === 'original' || ratioKey === 'a4');
-      let warpTargetRatio = aspectRatio;
-      if (!warpTargetRatio && convertToA4 && srcCanvas && srcCanvas.width && srcCanvas.height) {
-        const avgW = ((Math.hypot((corners.tr.x - corners.tl.x) * srcCanvas.width, (corners.tr.y - corners.tl.y) * srcCanvas.height) +
-          Math.hypot((corners.br.x - corners.bl.x) * srcCanvas.width, (corners.br.y - corners.bl.y) * srcCanvas.height)) / 2);
-        const avgH = ((Math.hypot((corners.bl.x - corners.tl.x) * srcCanvas.width, (corners.bl.y - corners.tl.y) * srcCanvas.height) +
-          Math.hypot((corners.br.x - corners.tr.x) * srcCanvas.width, (corners.br.y - corners.tr.y) * srcCanvas.height)) / 2);
-        const quadRatio = avgW / Math.max(1, avgH);
-        const a4Target = (avgW > avgH * 1.12) ? (297 / 210) : (210 / 297);
-        if (Math.abs(quadRatio - a4Target) / a4Target <= 0.35) {
-          warpTargetRatio = a4Target;
-        }
-      }
-      let out = perspectiveWarpCanvas(srcCanvas, corners, warpTargetRatio);
-      enhanceDocumentCanvas(out, enhanceMode);
-
-      if (convertToA4) {
-        const a4Out = convertCanvasToA4Sheet(out);
-        freeCanvas(out);
-        out = a4Out;
-      }
-      return out;
-    }
-
-    async function applyCropAndProceed() {
-      hideCropError();
-      const c = state.crop.corners;
-      const eps = 0.002;
-      const isFullRect =
-        c.tl.x <= eps && c.tl.y <= eps &&
-        c.tr.x >= 1 - eps && c.tr.y <= eps &&
-        c.br.x >= 1 - eps && c.br.y >= 1 - eps &&
-        c.bl.x <= eps && c.bl.y >= 1 - eps;
-      const isUnchangedRotation = ((state.crop.rotation % 360) + 360) % 360 === 0;
-      const isOriginalEnhance = state.crop.enhanceMode === 'original';
-
-      if (!state.crop.fromCamera && isFullRect && isUnchangedRotation && isOriginalEnhance) {
-        closeCropMode();
-        showToast('Original image kept without crop changes');
-        return;
-      }
-
-      const applyBtn = document.getElementById('applyCropBtn');
-      if (applyBtn) applyBtn.disabled = true;
-
-      let out = null;
-      try {
-        clearCropPreviewCache();
-        const srcCanvas = state.crop.rawCanvas || document.getElementById('cropCanvas');
-        const isA4Converted = state.crop.fromCamera &&
-          (!state.crop.ratioKey || state.crop.ratioKey === 'original' || state.crop.ratioKey === 'a4');
-        out = buildEnhancedPageCanvas(
-          srcCanvas, c, state.crop.enhanceMode, state.crop.ratioKey, state.crop.aspectRatio, state.crop.fromCamera
-        );
-
-        const newBase = out.toDataURL('image/jpeg', 0.94);
-        if (!isValidImageDataUrl(newBase)) {
-          throw new Error('Unable to encode cropped document image.');
-        }
-        freeCanvas(out);
-        out = null;
-
-        const thumbSrc = await generateThumbnail(newBase);
-        const enhanceApplied = state.crop.enhanceMode !== 'original';
-
-        if (state.crop.fromCamera) {
-          state.exportFormat = 'pdf';
-          state.exportPageFit = 'a4';
-          const newPage = {
-            id: 'pg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-            title: `Camera_Scan_${state.pages.length + 1}.jpg`,
-            type: 'camera',
-            baseSrc: newBase,
-            thumbSrc,
-            cropEnhanced: enhanceApplied,
-            adjustments: createDefaultAdjustments()
-          };
-          state.pages.push(newPage);
-          closeCropMode();
-          await syncExistingTemplatePagesSize();
-          updateWorkspaceUI();
-          openViewerById(newPage.id);
-          showToast(isA4Converted ? 'Document scanned in A4 PDF format!' : (enhanceApplied ? 'Crystal-clear document captured!' : 'Photo cropped & saved!'));
-        } else {
-          const page = state.pages[state.activePageIndex];
-          if (page) {
-            page.baseSrc = newBase;
-            page.thumbSrc = thumbSrc;
-            if (enhanceApplied) {
-              page.cropEnhanced = true;
-              page.adjustments = createDefaultAdjustments();
-            }
-          }
-          activeViewerImgCache = { src: null, img: null };
-          closeCropMode();
-          renderActiveViewerPage(true);
-          await syncExistingTemplatePagesSize();
-          updateWorkspaceUI();
-          showToast(enhanceApplied ? 'Crystal-clear crop applied!' : 'Crop & rotation applied');
-        }
-      } catch (err) {
-        console.error('applyCropAndProceed error:', err);
-        showCropError((err && err.message) ? err.message : 'Unable to apply crop. Please try again.');
-      } finally {
-        if (out) freeCanvas(out);
-        if (applyBtn) applyBtn.disabled = false;
-      }
     }
 
     // =========================================================================
@@ -5616,13 +3974,20 @@
       const cleanCurrent = sanitizeFilename(currentBase);
       const escaped = cleanCurrent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const m = cleanInput.match(new RegExp(`^${escaped}\\s+(\\d+)$`, 'i'));
+      const counts = loadExportSaveCounts();
       if (m) {
-        return { baseName: cleanCurrent, saveNum: Math.max(1, parseInt(m[1], 10) || 1) };
+        const parsed = Math.max(1, parseInt(m[1], 10) || 1);
+        const existing = parseInt(counts[getExportCountKey(cleanCurrent, fmt)], 10) || 0;
+        const saveNum = parsed <= existing ? existing + 1 : parsed;
+        return { baseName: cleanCurrent, saveNum, fileName: `${cleanCurrent} ${saveNum}` };
       }
-      if (cleanInput.toLowerCase() === cleanCurrent.toLowerCase()) {
-        return { baseName: cleanCurrent, saveNum: 1 };
+      const targetBase = cleanInput.toLowerCase() === cleanCurrent.toLowerCase() ? cleanCurrent : cleanInput;
+      const existingCount = parseInt(counts[getExportCountKey(targetBase, fmt)], 10) || 0;
+      if (existingCount > 0) {
+        const nextNum = existingCount + 1;
+        return { baseName: targetBase, saveNum: nextNum, fileName: `${targetBase} ${nextNum}` };
       }
-      return { baseName: cleanInput, saveNum: 1 };
+      return { baseName: targetBase, saveNum: 1, fileName: targetBase };
     }
 
     function recordExportSaveCount(baseName, saveNum, fmt) {
@@ -5709,93 +4074,105 @@
 
     async function preparePageForExport(page, pageIdx, qCfg, turboMode, imageMime = 'image/jpeg') {
       const decoded = await decodeImageFast(page.baseSrc);
-      const origW = decoded.width;
-      const origH = decoded.height;
-      const pnText = getFormattedPageNumber(pageIdx);
-      const hasFilters = !isDefaultAdjustments(page.adjustments);
-      const isJpeg = page.baseSrc.startsWith('data:image/jpeg');
-      const maxDim = Math.max(origW, origH);
+      try {
+        const origW = decoded.width;
+        const origH = decoded.height;
+        const pnText = getFormattedPageNumber(pageIdx);
+        const hasFilters = !isDefaultAdjustments(page.adjustments);
+        const isJpeg = page.baseSrc.startsWith('data:image/jpeg');
+        const maxDim = Math.max(origW, origH);
 
-      if (turboMode && imageMime === 'image/jpeg' && isJpeg && !hasFilters && !pnText && maxDim <= qCfg.maxDim) {
-        if (decoded.close) decoded.close();
-        return { imgData: page.baseSrc, width: origW, height: origH };
+        if (turboMode && imageMime === 'image/jpeg' && isJpeg && !hasFilters && !pnText && maxDim <= qCfg.maxDim) {
+          return { imgData: page.baseSrc, width: origW, height: origH };
+        }
+
+        const scale = Math.min(qCfg.scale, qCfg.maxDim / Math.max(1, maxDim));
+        const w = Math.max(1, Math.round(origW * scale));
+        const h = Math.max(1, Math.round(origH * scale));
+
+        if (!sharedExportCanvas) sharedExportCanvas = document.createElement('canvas');
+        sharedExportCanvas.width = w;
+        sharedExportCanvas.height = h;
+        const ctx = sharedExportCanvas.getContext('2d', { willReadFrequently: page.adjustments.sharpness > 0 });
+        if (!ctx) throw new Error('Unable to allocate export page buffer.');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+
+        if (hasFilters) {
+          ctx.filter = getCssFilterString(page.adjustments);
+          ctx.drawImage(decoded.drawable, 0, 0, w, h);
+          ctx.filter = 'none';
+          if (page.adjustments.darkness > 0) {
+            ctx.fillStyle = `rgba(0, 0, 0, ${page.adjustments.darkness / 100})`;
+            ctx.fillRect(0, 0, w, h);
+          }
+          if (page.adjustments.sharpness > 0) {
+            applySharpenConvolution(ctx, w, h, page.adjustments.sharpness);
+          }
+        } else {
+          ctx.drawImage(decoded.drawable, 0, 0, w, h);
+        }
+
+        if (pnText) {
+          const pnFontSize = clampPageNumberFontSize(state.pageNumbers.fontSize);
+          const fs = Math.max(8, Math.round(w * (pnFontSize / 720)));
+          ctx.save();
+          ctx.font = `600 ${fs}px Inter, sans-serif`;
+          ctx.fillStyle = '#1e293b';
+          ctx.textAlign = state.pageNumbers.align;
+          ctx.textBaseline = 'middle';
+          const tx = state.pageNumbers.align === 'left' ? w * 0.05 : state.pageNumbers.align === 'right' ? w * 0.95 : w * 0.5;
+          if (state.pageNumbers.position === 'header' || state.pageNumbers.position === 'both') {
+            ctx.fillText(pnText, tx, Math.max(fs * 0.75, h * 0.04));
+          }
+          if (state.pageNumbers.position === 'footer' || state.pageNumbers.position === 'both') {
+            ctx.fillText(pnText, tx, Math.min(h - fs * 0.75, h * 0.96));
+          }
+          ctx.restore();
+        }
+
+        return {
+          imgData: imageMime === 'image/png'
+            ? sharedExportCanvas.toDataURL('image/png')
+            : sharedExportCanvas.toDataURL('image/jpeg', qCfg.jpeg),
+          width: w,
+          height: h
+        };
+      } finally {
+        if (decoded && decoded.close) {
+          try { decoded.close(); } catch (_) {}
+        }
       }
-
-      const scale = Math.min(qCfg.scale, qCfg.maxDim / Math.max(1, maxDim));
-      const w = Math.max(1, Math.round(origW * scale));
-      const h = Math.max(1, Math.round(origH * scale));
-
-      if (!sharedExportCanvas) sharedExportCanvas = document.createElement('canvas');
-      sharedExportCanvas.width = w;
-      sharedExportCanvas.height = h;
-      const ctx = sharedExportCanvas.getContext('2d', { willReadFrequently: page.adjustments.sharpness > 0 });
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-
-      if (hasFilters) {
-        ctx.filter = getCssFilterString(page.adjustments);
-        ctx.drawImage(decoded.drawable, 0, 0, w, h);
-        ctx.filter = 'none';
-        if (page.adjustments.darkness > 0) {
-          ctx.fillStyle = `rgba(0, 0, 0, ${page.adjustments.darkness / 100})`;
-          ctx.fillRect(0, 0, w, h);
-        }
-        if (page.adjustments.sharpness > 0) {
-          applySharpenConvolution(ctx, w, h, page.adjustments.sharpness);
-        }
-      } else {
-        ctx.drawImage(decoded.drawable, 0, 0, w, h);
-      }
-      if (decoded.close) decoded.close();
-
-      if (pnText) {
-        const pnFontSize = clampPageNumberFontSize(state.pageNumbers.fontSize);
-        const fs = Math.max(8, Math.round(w * (pnFontSize / 720)));
-        ctx.save();
-        ctx.font = `600 ${fs}px Inter, sans-serif`;
-        ctx.fillStyle = '#1e293b';
-        ctx.textAlign = state.pageNumbers.align;
-        ctx.textBaseline = 'middle';
-        const tx = state.pageNumbers.align === 'left' ? w * 0.05 : state.pageNumbers.align === 'right' ? w * 0.95 : w * 0.5;
-        if (state.pageNumbers.position === 'header' || state.pageNumbers.position === 'both') {
-          ctx.fillText(pnText, tx, Math.max(fs * 0.75, h * 0.04));
-        }
-        if (state.pageNumbers.position === 'footer' || state.pageNumbers.position === 'both') {
-          ctx.fillText(pnText, tx, Math.min(h - fs * 0.75, h * 0.96));
-        }
-        ctx.restore();
-      }
-
-      return {
-        imgData: imageMime === 'image/png'
-          ? sharedExportCanvas.toDataURL('image/png')
-          : sharedExportCanvas.toDataURL('image/jpeg', qCfg.jpeg),
-        width: w,
-        height: h
-      };
     }
 
     async function executeExport() {
       const rawInputName = sanitizeFilename(document.getElementById('exportFileName').value || state.pdfName);
-      const { baseName, saveNum } = resolveExportBaseAndNum(rawInputName, state.pdfName, state.exportFormat);
-      const fileName = rawInputName;
+      const { baseName, saveNum, fileName } = resolveExportBaseAndNum(rawInputName, state.pdfName, state.exportFormat);
       state.pdfName = baseName;
       updateWorkspaceUI();
 
       const turboMode = document.getElementById('exportTurboToggle').checked;
+      const total = state.pages.length;
       const qualityMap = {
         sd:       { scale: 0.7,  jpeg: 0.68, maxDim: 1150 },
-        standard: { scale: 1.0,  jpeg: 0.85, maxDim: 1750 },
-        hd:       { scale: 1.35, jpeg: 0.94, maxDim: 2400 }
+        standard: { scale: 1.0,  jpeg: 0.84, maxDim: 1650 },
+        hd:       { scale: 1.35, jpeg: 0.92, maxDim: 2200 }
       };
-      const q = qualityMap[state.exportQuality];
-      const total = state.pages.length;
+      const baseQ = qualityMap[state.exportQuality] || qualityMap.standard;
+      // Adapt ceiling automatically for very large multi-page PDFs (50-300+ pages) to prevent tab OOM crashes
+      const q = total > 120
+        ? { scale: Math.min(baseQ.scale, 0.85), jpeg: Math.min(baseQ.jpeg, 0.76), maxDim: Math.min(baseQ.maxDim, 1150) }
+        : total > 45
+          ? { scale: Math.min(baseQ.scale, 0.95), jpeg: Math.min(baseQ.jpeg, 0.82), maxDim: Math.min(baseQ.maxDim, 1400) }
+          : baseQ;
 
       closeSaveModal();
       openProgressOverlay(
-        state.exportFormat === 'pdf' ? 'Building PDF...' : 'Creating Image ZIP...',
-        turboMode ? 'Turbo Fast-Path active' : 'Processing pages...',
+        state.exportFormat === 'pdf'
+          ? (total > 45 ? 'Building Heavy PDF...' : 'Building PDF...')
+          : `Creating ${state.exportFormat.toUpperCase()}...`,
+        (turboMode || total > 45) ? 'Memory-safe Fast-Path active' : 'Processing pages...',
         true
       );
 
@@ -5804,13 +4181,13 @@
           const JsPDFCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
           if (!JsPDFCtor) throw new Error('jsPDF library is not available.');
 
-          const compression = turboMode ? 'FAST' : 'MEDIUM';
+          const compression = (turboMode || total > 40) ? 'FAST' : 'MEDIUM';
           const isA4 = state.exportPageFit === 'a4';
           let pdf = null;
 
           for (let i = 0; i < total; i++) {
             if (state.operationCancelled) break;
-            updateProgressOverlay({ current: i + 1, total, subtitle: `Embedding page ${i + 1}...` });
+            updateProgressOverlay({ current: i + 1, total, subtitle: `Embedding page ${i + 1} of ${total}...` });
 
             const { imgData, width, height } = await preparePageForExport(state.pages[i], i, q, turboMode);
             const orientation = width > height ? 'l' : 'p';
@@ -5832,7 +4209,7 @@
               else pdf.addPage([width, height], orientation);
               pdf.addImage(imgData, 'JPEG', 0, 0, width, height, undefined, compression);
             }
-            if (i % 3 === 0) await yieldToMain();
+            if (total > 15 || i % 2 === 0) await yieldToMain();
           }
 
           if (!state.operationCancelled && pdf) {
@@ -5900,6 +4277,10 @@
         console.error('Export error:', err);
         showToast(err.message || 'Export failed.');
       } finally {
+        if (sharedExportCanvas) {
+          freeCanvas(sharedExportCanvas);
+          sharedExportCanvas = null;
+        }
         closeProgressOverlay();
       }
     }
@@ -6221,8 +4602,7 @@
         ['renameModal', closeRenameModal],
         ['pageNumberModal', closePageNumberModal],
         ['templateModal', closeTemplateModal],
-        ['saveModal', closeSaveModal],
-        ['cropView', closeCropMode]
+        ['saveModal', closeSaveModal]
       ];
       for (const [id, fn] of modalOrder) {
         const el = document.getElementById(id);
@@ -6247,14 +4627,28 @@
       });
 
       const ws = document.getElementById('workspaceView');
+      const dropZone = document.getElementById('emptyDropZone');
+      const setDropHighlight = active => {
+        if (!dropZone) return;
+        dropZone.classList.toggle('border-indigo-500', active);
+        dropZone.classList.toggle('bg-indigo-500/10', active);
+        dropZone.classList.toggle('scale-[1.01]', active);
+      };
       ws.addEventListener('dragover', e => {
         if (isDraggingCard) return;
         if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
+          setDropHighlight(true);
+        }
+      });
+      ws.addEventListener('dragleave', e => {
+        if (e.target === ws || !ws.contains(e.relatedTarget)) {
+          setDropHighlight(false);
         }
       });
       ws.addEventListener('drop', e => {
+        setDropHighlight(false);
         if (isDraggingCard) return;
         const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
         if (files.length) {
@@ -6268,9 +4662,8 @@
           if (closeTopmostModal()) return;
         }
         const viewerOpen = !document.getElementById('viewerView').classList.contains('hidden');
-        const cropOpen = !document.getElementById('cropView').classList.contains('hidden');
         const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
-        if (!viewerOpen || cropOpen || eraserState.active || tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        if (!viewerOpen || eraserState.active || tag === 'input' || tag === 'textarea' || tag === 'select') return;
         if (e.key === 'ArrowRight') navigatePage(1);
         if (e.key === 'ArrowLeft') navigatePage(-1);
         if (e.key === '+' || e.key === '=') setViewerZoom(viewerZoomState.scale + 0.25, true);
@@ -6281,7 +4674,6 @@
 
     document.addEventListener('DOMContentLoaded', () => {
       initTheme();
-      initCropHandles();
       initCameraControls();
       initEditTextControls();
       initEraserPointerEvents();
