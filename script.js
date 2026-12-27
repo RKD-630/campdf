@@ -55,12 +55,13 @@
       cameraFocusHwSupported: false,
       cameraMaxClarityFilter: '',
       pageNumbers: {
-        enabled: false,
+        enabled: true,
         position: 'footer',
         align: 'center',
         start: 1,
-        format: 'simple',
-        fontSize: 16,
+        format: 'pageOf',
+        fontSize: 12,
+        whiteShadow: true,
         skipFront: false,
         skipLast: false
       }
@@ -1646,7 +1647,7 @@
 
     function clampPageNumberFontSize(val) {
       const n = parseInt(val, 10);
-      if (!Number.isFinite(n)) return 16;
+      if (!Number.isFinite(n)) return 12;
       return Math.max(8, Math.min(48, n));
     }
 
@@ -1660,7 +1661,7 @@
       if (valEl) valEl.textContent = `${fs} px`;
       if (prevEl) {
         const startNum = Math.max(1, parseInt(document.getElementById('pnStart')?.value, 10) || 1);
-        const fmt = document.getElementById('pnFormat')?.value || 'simple';
+        const fmt = document.getElementById('pnFormat')?.value || 'pageOf';
         const total = Math.max(startNum, state.pages.length || 5);
         let sample = String(startNum);
         if (fmt === 'page') sample = `Page ${startNum}`;
@@ -1670,13 +1671,17 @@
         else if (fmt === 'roman') sample = toRoman(startNum);
         prevEl.textContent = sample;
         prevEl.style.fontSize = `${fs}px`;
+        const useWhiteShadow = document.getElementById('pnWhiteShadow')?.checked !== false;
+        prevEl.style.textShadow = useWhiteShadow
+          ? '0 0 3px #ffffff, 0 0 6px rgba(255, 255, 255, 0.95), 0 1px 2px #ffffff'
+          : 'none';
       }
     }
 
     function nudgePageNumberFontSize(delta) {
       const slider = document.getElementById('pnFontSize');
       if (!slider) return;
-      const next = clampPageNumberFontSize((parseInt(slider.value, 10) || 16) + delta);
+      const next = clampPageNumberFontSize((parseInt(slider.value, 10) || 12) + delta);
       syncPageNumberFontSizeUI(next);
     }
 
@@ -1687,9 +1692,11 @@
       document.getElementById('pnAlign').value = pn.align;
       document.getElementById('pnStart').value = pn.start;
       document.getElementById('pnFormat').value = pn.format;
+      const whiteShadowEl = document.getElementById('pnWhiteShadow');
+      if (whiteShadowEl) whiteShadowEl.checked = pn.whiteShadow !== false;
       document.getElementById('pnSkipFront').checked = pn.skipFront;
       document.getElementById('pnSkipLast').checked = pn.skipLast;
-      syncPageNumberFontSizeUI(pn.fontSize || 16);
+      syncPageNumberFontSizeUI(pn.fontSize || 12);
       document.getElementById('pageNumberModal').classList.remove('hidden');
     }
 
@@ -1705,6 +1712,7 @@
         start: Math.max(1, parseInt(document.getElementById('pnStart').value, 10) || 1),
         format: document.getElementById('pnFormat').value,
         fontSize: clampPageNumberFontSize(document.getElementById('pnFontSize')?.value),
+        whiteShadow: document.getElementById('pnWhiteShadow')?.checked !== false,
         skipFront: document.getElementById('pnSkipFront').checked,
         skipLast: document.getElementById('pnSkipLast').checked
       };
@@ -2481,7 +2489,7 @@
                 <button onclick="event.stopPropagation(); movePage(${idx}, -1)" class="p-1 rounded-lg t-text-muted hover:text-indigo-400 transition" title="Move Back">◀</button>
                 <button onclick="event.stopPropagation(); movePage(${idx}, 1)" class="p-1 rounded-lg t-text-muted hover:text-indigo-400 transition" title="Move Forward">▶</button>
                 <button onclick="event.stopPropagation(); triggerPageAddAfter(${idx})" class="p-1 rounded-lg t-text-muted hover:text-emerald-400 font-bold transition" title="Add PDF or Image Page After">+</button>
-                <button onclick="event.stopPropagation(); triggerPageReplace(${idx})" class="p-1 rounded-lg t-text-muted hover:text-sky-400 transition" title="Replace Page (PDF or Image)">↻</button>
+                <button onclick="event.stopPropagation(); triggerPageReplace(${idx})" class="p-1 rounded-lg t-text-muted hover:text-sky-400 transition" title="Replace Page (PDF or Image)">⇄</button>
                 <button onclick="event.stopPropagation(); deletePageById('${page.id}')" class="p-1 rounded-lg t-text-muted hover:text-rose-400 transition" title="Remove Page">✕</button>
               </div>
             </div>
@@ -2507,7 +2515,7 @@
               <button onclick="event.stopPropagation(); movePage(${idx}, -1)" class="px-2 py-1.5 rounded-lg t-elevated border text-xs" title="Move Up">▲</button>
               <button onclick="event.stopPropagation(); movePage(${idx}, 1)" class="px-2 py-1.5 rounded-lg t-elevated border text-xs" title="Move Down">▼</button>
               <button onclick="event.stopPropagation(); triggerPageAddAfter(${idx})" class="px-2 py-1.5 rounded-lg t-elevated border hover:text-emerald-400 text-xs font-bold" title="Add PDF or Image Page After">+</button>
-              <button onclick="event.stopPropagation(); triggerPageReplace(${idx})" class="px-2 py-1.5 rounded-lg t-elevated border hover:text-sky-400 text-xs" title="Replace Page (PDF or Image)">↻</button>
+              <button onclick="event.stopPropagation(); triggerPageReplace(${idx})" class="px-2 py-1.5 rounded-lg t-elevated border hover:text-sky-400 text-xs" title="Replace Page (PDF or Image)">⇄</button>
               <button onclick="event.stopPropagation(); deletePageById('${page.id}')" class="px-2 py-1.5 rounded-lg t-elevated border hover:text-rose-400 text-xs" title="Remove Page">✕</button>
             </div>
           `;
@@ -2816,21 +2824,28 @@
       const dispW = (canvas && (parseFloat(canvas.style.width) || canvas.clientWidth)) || 520;
       const pnFontSize = clampPageNumberFontSize(state.pageNumbers.fontSize);
       const overlayFs = Math.max(9, Math.round(dispW * (pnFontSize / 720)));
+      const whiteShadowCss = state.pageNumbers.whiteShadow !== false
+        ? '0 0 3px #ffffff, 0 0 6px #ffffff, 0 1px 2px rgba(255, 255, 255, 0.95)'
+        : 'none';
 
       if (pnText && (state.pageNumbers.position === 'header' || state.pageNumbers.position === 'both')) {
         headerEl.textContent = pnText;
         headerEl.className = `absolute top-2 inset-x-4 font-semibold text-slate-800 pointer-events-none leading-tight ${alignCls}`;
         headerEl.style.fontSize = `${overlayFs}px`;
+        headerEl.style.textShadow = whiteShadowCss;
       } else {
         headerEl.className = 'hidden';
+        headerEl.style.textShadow = 'none';
       }
 
       if (pnText && (state.pageNumbers.position === 'footer' || state.pageNumbers.position === 'both')) {
         footerEl.textContent = pnText;
         footerEl.className = `absolute bottom-2 inset-x-4 font-semibold text-slate-800 pointer-events-none leading-tight ${alignCls}`;
         footerEl.style.fontSize = `${overlayFs}px`;
+        footerEl.style.textShadow = whiteShadowCss;
       } else {
         footerEl.className = 'hidden';
+        footerEl.style.textShadow = 'none';
       }
     }
 
@@ -4990,15 +5005,28 @@
           const fs = Math.max(8, Math.round(w * (pnFontSize / 720)));
           ctx.save();
           ctx.font = `600 ${fs}px Inter, sans-serif`;
-          ctx.fillStyle = '#1e293b';
           ctx.textAlign = state.pageNumbers.align;
           ctx.textBaseline = 'middle';
           const tx = state.pageNumbers.align === 'left' ? w * 0.05 : state.pageNumbers.align === 'right' ? w * 0.95 : w * 0.5;
+          const drawPageNumText = y => {
+            if (state.pageNumbers.whiteShadow !== false) {
+              ctx.save();
+              ctx.lineJoin = 'round';
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+              ctx.lineWidth = Math.max(2, Math.round(fs * 0.22));
+              ctx.shadowColor = '#ffffff';
+              ctx.shadowBlur = Math.max(3, Math.round(fs * 0.28));
+              ctx.strokeText(pnText, tx, y);
+              ctx.restore();
+            }
+            ctx.fillStyle = '#1e293b';
+            ctx.fillText(pnText, tx, y);
+          };
           if (state.pageNumbers.position === 'header' || state.pageNumbers.position === 'both') {
-            ctx.fillText(pnText, tx, Math.max(fs * 0.75, h * 0.04));
+            drawPageNumText(Math.max(fs * 0.75, h * 0.04));
           }
           if (state.pageNumbers.position === 'footer' || state.pageNumbers.position === 'both') {
-            ctx.fillText(pnText, tx, Math.min(h - fs * 0.75, h * 0.96));
+            drawPageNumText(Math.min(h - fs * 0.75, h * 0.96));
           }
           ctx.restore();
         }

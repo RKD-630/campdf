@@ -561,27 +561,6 @@
       color: #fb7185 !important;
     }
 
-    /* Remove button background color on refresh icon in Dark Theme */
-    [data-theme="dark"] #refreshAppBtn {
-      background-color: transparent !important;
-      border-color: transparent !important;
-      box-shadow: none !important;
-      color: var(--text-secondary) !important;
-    }
-
-    [data-theme="dark"] #refreshAppBtn svg {
-      color: var(--text-secondary) !important;
-    }
-
-    [data-theme="dark"] #refreshAppBtn:hover {
-      background-color: rgba(245, 158, 11, 0.14) !important;
-      color: #fbbf24 !important;
-    }
-
-    [data-theme="dark"] #refreshAppBtn:hover svg {
-      color: #fbbf24 !important;
-    }
-
     [data-theme="dark"] input[type="checkbox"] {
       accent-color: #f59e0b;
     }
