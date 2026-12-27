@@ -34,7 +34,7 @@
     html {
       width: 100%;
       max-width: 100vw;
-      overflow-x: hidden;
+      overflow-x: clip;
       -webkit-text-size-adjust: 100%;
       text-size-adjust: 100%;
       touch-action: manipulation;
@@ -46,7 +46,7 @@
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
       background-color: var(--bg-app);
       color: var(--text-primary);
-      overflow-x: hidden;
+      overflow-x: clip;
       touch-action: manipulation;
       transition: background-color 0.2s ease, color 0.2s ease;
     }
@@ -426,15 +426,11 @@
       border-color: #fcd34d !important;
     }
 
-    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn) svg,
-    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn) span,
-    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn) div,
-    [data-theme="dark"] label.t-elevated span,
-    [data-theme="dark"] label.t-elevated svg,
-    [data-theme="dark"] label[for="galleryImportInput"] span,
-    [data-theme="dark"] label[for="galleryImportInput"] svg,
-    [data-theme="dark"] label[for="nativeCameraCaptureInput"] span,
-    [data-theme="dark"] label[for="nativeCameraCaptureInput"] svg {
+    [data-theme="dark"] button:not(.eraser-swatch):not(.camera-shutter-btn):not(.camera-mode-btn) *,
+    [data-theme="dark"] label.t-elevated *,
+    [data-theme="dark"] label[for="galleryImportInput"] *,
+    [data-theme="dark"] label[for="nativeCameraCaptureInput"] *,
+    [data-theme="dark"] .camera-mode-btn.border-emerald-400\/70 * {
       color: #0f172a !important;
     }
 
@@ -445,37 +441,39 @@
     }
 
     /* Preserve clear active vs unselected distinction on dark-theme choice groups */
-    [data-theme="dark"] .filter-sub-btn.t-elevated,
-    [data-theme="dark"] .export-fmt-btn.t-elevated,
-    [data-theme="dark"] .export-qual-btn.t-elevated,
-    [data-theme="dark"] .export-fit-btn.t-elevated,
-    [data-theme="dark"] #eraserShapeRoundBtn.t-elevated,
-    [data-theme="dark"] #eraserShapeSquareBtn.t-elevated,
-    [data-theme="dark"] #tplTargetFrontBtn.t-text-muted,
-    [data-theme="dark"] #tplTargetLastBtn.t-text-muted {
+    :root[data-theme="dark"] button.filter-sub-btn.t-elevated,
+    :root[data-theme="dark"] button.export-fmt-btn.t-elevated,
+    :root[data-theme="dark"] button.export-qual-btn.t-elevated,
+    :root[data-theme="dark"] button.export-fit-btn.t-elevated,
+    :root[data-theme="dark"] button#eraserShapeRoundBtn.t-elevated,
+    :root[data-theme="dark"] button#eraserShapeSquareBtn.t-elevated,
+    :root[data-theme="dark"] button#tplTargetFrontBtn.t-text-muted,
+    :root[data-theme="dark"] button#tplTargetLastBtn.t-text-muted {
       background-color: rgba(245, 158, 11, 0.14) !important;
       border-color: rgba(251, 191, 36, 0.5) !important;
       color: #fcd34d !important;
       box-shadow: none !important;
     }
 
-    [data-theme="dark"] .filter-sub-btn.t-elevated *,
-    [data-theme="dark"] .export-fmt-btn.t-elevated *,
-    [data-theme="dark"] .export-qual-btn.t-elevated *,
-    [data-theme="dark"] .export-fit-btn.t-elevated *,
-    [data-theme="dark"] #eraserShapeRoundBtn.t-elevated *,
-    [data-theme="dark"] #eraserShapeSquareBtn.t-elevated * {
+    :root[data-theme="dark"] button.filter-sub-btn.t-elevated *,
+    :root[data-theme="dark"] button.export-fmt-btn.t-elevated *,
+    :root[data-theme="dark"] button.export-qual-btn.t-elevated *,
+    :root[data-theme="dark"] button.export-fit-btn.t-elevated *,
+    :root[data-theme="dark"] button#eraserShapeRoundBtn.t-elevated *,
+    :root[data-theme="dark"] button#eraserShapeSquareBtn.t-elevated *,
+    :root[data-theme="dark"] button#tplTargetFrontBtn.t-text-muted *,
+    :root[data-theme="dark"] button#tplTargetLastBtn.t-text-muted * {
       color: #fde68a !important;
     }
 
-    [data-theme="dark"] .filter-sub-btn.t-elevated:hover,
-    [data-theme="dark"] .export-fmt-btn.t-elevated:hover,
-    [data-theme="dark"] .export-qual-btn.t-elevated:hover,
-    [data-theme="dark"] .export-fit-btn.t-elevated:hover,
-    [data-theme="dark"] #eraserShapeRoundBtn.t-elevated:hover,
-    [data-theme="dark"] #eraserShapeSquareBtn.t-elevated:hover,
-    [data-theme="dark"] #tplTargetFrontBtn.t-text-muted:hover,
-    [data-theme="dark"] #tplTargetLastBtn.t-text-muted:hover {
+    :root[data-theme="dark"] button.filter-sub-btn.t-elevated:hover,
+    :root[data-theme="dark"] button.export-fmt-btn.t-elevated:hover,
+    :root[data-theme="dark"] button.export-qual-btn.t-elevated:hover,
+    :root[data-theme="dark"] button.export-fit-btn.t-elevated:hover,
+    :root[data-theme="dark"] button#eraserShapeRoundBtn.t-elevated:hover,
+    :root[data-theme="dark"] button#eraserShapeSquareBtn.t-elevated:hover,
+    :root[data-theme="dark"] button#tplTargetFrontBtn.t-text-muted:hover,
+    :root[data-theme="dark"] button#tplTargetLastBtn.t-text-muted:hover {
       background-color: rgba(245, 158, 11, 0.28) !important;
     }
 
@@ -561,6 +559,27 @@
     [data-theme="dark"] #pagesContainer button[title="Remove Page"]:hover {
       background-color: rgba(244, 63, 94, 0.14) !important;
       color: #fb7185 !important;
+    }
+
+    /* Remove button background color on refresh icon in Dark Theme */
+    [data-theme="dark"] #refreshAppBtn {
+      background-color: transparent !important;
+      border-color: transparent !important;
+      box-shadow: none !important;
+      color: var(--text-secondary) !important;
+    }
+
+    [data-theme="dark"] #refreshAppBtn svg {
+      color: var(--text-secondary) !important;
+    }
+
+    [data-theme="dark"] #refreshAppBtn:hover {
+      background-color: rgba(245, 158, 11, 0.14) !important;
+      color: #fbbf24 !important;
+    }
+
+    [data-theme="dark"] #refreshAppBtn:hover svg {
+      color: #fbbf24 !important;
     }
 
     [data-theme="dark"] input[type="checkbox"] {

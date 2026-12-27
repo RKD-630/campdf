@@ -48,7 +48,7 @@
   <!-- ===================================================================== -->
   <div id="workspaceView" class="min-h-screen flex flex-col">
     <!-- Top Header: App Name + Theme Toggle | Centered Rename PDF | Page Count, Page Number, Select All, Delete, Grid/List, Save -->
-    <header class="sticky top-0 z-30 t-surface border-b backdrop-blur-md px-3 sm:px-5 py-3">
+    <header id="workspaceHeader" class="fixed top-0 inset-x-0 z-30 t-surface border-b backdrop-blur-md px-3 sm:px-5 py-3">
       <div class="max-w-7xl mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-2">
         <!-- Left: Brand (and Theme Toggle on far right below md) -->
         <div class="w-full md:w-auto flex items-center gap-2 min-w-0">
@@ -63,8 +63,17 @@
             </svg>
           </div>
           <h1 class="text-sm sm:text-base font-extrabold tracking-tight t-text truncate">DocuScan Studio</h1>
-          <button id="themeToggleBtn" onclick="toggleTheme()"
+          <button id="refreshAppBtn" type="button" onclick="refreshApp()"
             class="ml-auto md:ml-0 p-2 rounded-xl t-elevated border transition shrink-0"
+            title="Refresh" aria-label="Refresh">
+            <svg class="w-4 h-4 t-text-sec" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+          </button>
+          <button id="themeToggleBtn" onclick="toggleTheme()"
+            class="p-2 rounded-xl t-elevated border transition shrink-0"
             title="Toggle Light / Dark Theme" aria-label="Toggle Light or Dark Theme">
             <svg id="themeIconSun" class="hidden w-4 h-4 text-amber-400" viewBox="0 0 24 24" fill="none"
               stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -176,6 +185,7 @@
         </div>
       </div>
     </header>
+    <div id="workspaceHeaderSpacer" class="shrink-0 h-[116px] md:h-[66px]" aria-hidden="true"></div>
 
     <!-- Main Workspace Area -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 pt-5 pb-28">

@@ -166,6 +166,10 @@
       applyTheme(saved);
     }
 
+    function refreshApp() {
+      window.location.reload();
+    }
+
     function toggleTheme() {
       const current = document.documentElement.getAttribute('data-theme') || 'light';
       const next = current === 'dark' ? 'light' : 'dark';
@@ -2378,6 +2382,14 @@
       showToast(`Deleted ${countToDelete} page${countToDelete === 1 ? '' : 's'}`);
     }
 
+    function syncWorkspaceHeaderOffset() {
+      const header = document.getElementById('workspaceHeader');
+      const spacer = document.getElementById('workspaceHeaderSpacer');
+      if (!header || !spacer) return;
+      const h = header.getBoundingClientRect().height;
+      if (h > 0) spacer.style.height = `${Math.ceil(h)}px`;
+    }
+
     function updateWorkspaceUI() {
       const count = state.pages.length;
       document.getElementById('workspacePageCount').textContent = `${count} ${count === 1 ? 'page' : 'pages'}`;
@@ -2394,6 +2406,7 @@
       }
 
       syncSelectionControlsUI();
+      syncWorkspaceHeaderOffset();
 
       if (!count) {
         emptyEl.classList.remove('hidden');
@@ -5546,5 +5559,11 @@
       initViewerGestures();
       initViewerStageObserver();
       initGlobalListeners();
+      const wsHeader = document.getElementById('workspaceHeader');
+      if (wsHeader && typeof ResizeObserver === 'function') {
+        new ResizeObserver(() => syncWorkspaceHeaderOffset()).observe(wsHeader);
+      }
+      window.addEventListener('resize', syncWorkspaceHeaderOffset);
       updateWorkspaceUI();
+      requestAnimationFrame(syncWorkspaceHeaderOffset);
     });
