@@ -34,6 +34,7 @@
       layoutMode: 'grid',
       pages: [],
       selectedPageIds: new Set(),
+      autoSelectNewPages: true,
       activePageIndex: 0,
       activeFilterKey: 'brightness',
       exportFormat: 'pdf',
@@ -417,7 +418,7 @@
 
     const DEFAULT_CAMERA_RATIO = 9 / 16;
     const CAMERA_CAPTURE_MODES = {
-      document: { label: 'Document', enhanceMode: 'crystal', convertA4: true,  idleHint: 'Document • 2× tap max focus' },
+      document: { label: 'Document', enhanceMode: 'crystal', convertA4: false, ratio: DEFAULT_CAMERA_RATIO, idleHint: 'Document (9:16) • 2× tap max focus' },
       idcard:   { label: 'ID Card',  enhanceMode: 'crystal', convertA4: false, idleHint: 'ID Card • 2× tap max focus' },
       receipt:  { label: 'Receipt',  enhanceMode: 'bw',      convertA4: true,  idleHint: 'Receipt • 2× tap max focus' },
       card:     { label: 'Business Card', enhanceMode: 'magic', convertA4: false, idleHint: 'Business Card • 2× tap max focus' }
@@ -488,6 +489,7 @@
       state.cameraCaptureMode = mode;
       triggerHapticFeedback(12);
       syncCameraCaptureModeUI();
+      syncCameraScannerLayout();
       flashCameraScanHint(`${CAMERA_CAPTURE_MODES[mode].label} mode`, 1000);
     }
 
@@ -864,16 +866,26 @@
       const stage = document.getElementById('cameraScannerStage');
       const box = document.getElementById('cameraScannerBox');
       const video = document.getElementById('cameraVideo');
+      const modeCfg = getCameraModeConfig();
+      const targetRatio = modeCfg && modeCfg.ratio ? modeCfg.ratio : 0;
+
       if (shell) {
         const isDesktopViewport = window.innerWidth >= 768 && window.innerHeight >= 620;
         shell.style.aspectRatio = isDesktopViewport ? '9 / 16' : '';
+      }
+      if (video) {
+        video.classList.toggle('object-cover', Boolean(targetRatio));
+        video.classList.toggle('object-contain', !targetRatio);
       }
       if (stage && box) {
         const sRect = stage.getBoundingClientRect();
         if (sRect.width > 0 && sRect.height > 0) {
           let boxW = sRect.width;
           let boxH = sRect.height;
-          if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+          if (targetRatio > 0) {
+            boxW = Math.min(sRect.width, sRect.height * targetRatio);
+            boxH = boxW / targetRatio;
+          } else if (video && video.videoWidth > 0 && video.videoHeight > 0) {
             const vRect = video.getBoundingClientRect();
             const fitW = vRect.width > 0 ? vRect.width : sRect.width;
             const fitH = vRect.height > 0 ? vRect.height : sRect.height;
@@ -1228,10 +1240,10 @@
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
       const isPortrait = window.innerHeight >= window.innerWidth;
-      // High-res 4:3 sensor stream keeps small document text sharp & uncropped in portrait
-      const prefRatio = isPortrait ? (3 / 4) : (4 / 3);
-      const prefW = isPortrait ? 1440 : 1920;
-      const prefH = isPortrait ? 1920 : 1440;
+      // High-res 9:16 sensor stream in portrait for native 9:16 document capture
+      const prefRatio = isPortrait ? DEFAULT_CAMERA_RATIO : (16 / 9);
+      const prefW = isPortrait ? 1080 : 1920;
+      const prefH = isPortrait ? 1920 : 1080;
 
       // Mobile-compatible rear camera constraints cascade (auto-adapts to device sensor & WebViews)
       const attempts = [
@@ -1404,7 +1416,25 @@
       }
     }
 
-    function getCameraVisibleCropRect(video, box, viewRatio = DEFAULT_CAMERA_RATIO) {
+    function normalizeCropRectRatio(rect, vw, vh, targetRatio) {
+      if (!rect || !targetRatio || targetRatio <= 0.1) return rect;
+      let { sx, sy, sw, sh } = rect;
+      const curRatio = sw / Math.max(1, sh);
+      if (Math.abs(curRatio - targetRatio) > 0.002) {
+        if (curRatio > targetRatio) {
+          const nextSw = Math.min(vw, Math.max(1, Math.round(sh * targetRatio)));
+          sx = Math.max(0, Math.min(vw - nextSw, sx + Math.round((sw - nextSw) / 2)));
+          sw = nextSw;
+        } else {
+          const nextSh = Math.min(vh, Math.max(1, Math.round(sw / targetRatio)));
+          sy = Math.max(0, Math.min(vh - nextSh, sy + Math.round((sh - nextSh) / 2)));
+          sh = nextSh;
+        }
+      }
+      return { sx, sy, sw, sh };
+    }
+
+    function getCameraVisibleCropRect(video, box, viewRatio = DEFAULT_CAMERA_RATIO, enforceRatio = 0) {
       const vw = video && video.videoWidth;
       const vh = video && video.videoHeight;
       if (!vw || !vh) return null;
@@ -1431,7 +1461,7 @@
           const sy = Math.max(0, Math.round(((interTop - renderTop) / renderH) * vh));
           const sw = Math.min(vw - sx, Math.max(1, Math.round((interW / renderW) * vw)));
           const sh = Math.min(vh - sy, Math.max(1, Math.round((interH / renderH) * vh)));
-          return { sx, sy, sw, sh };
+          return normalizeCropRectRatio({ sx, sy, sw, sh }, vw, vh, enforceRatio);
         }
       }
 
@@ -1449,11 +1479,11 @@
       const sh = Math.min(vh, Math.max(1, Math.round(coverH)));
       const sx = Math.max(0, Math.round((vw - sw) / 2));
       const sy = Math.max(0, Math.round((vh - sh) / 2));
-      return { sx, sy, sw, sh };
+      return normalizeCropRectRatio({ sx, sy, sw, sh }, vw, vh, enforceRatio);
     }
 
-    function captureVisibleScannerRegion(video, box, viewRatio, focusFilter = '') {
-      const cropRect = getCameraVisibleCropRect(video, box, viewRatio);
+    function captureVisibleScannerRegion(video, box, viewRatio, focusFilter = '', enforceRatio = 0) {
+      const cropRect = getCameraVisibleCropRect(video, box, viewRatio, enforceRatio);
       if (!cropRect) throw new Error('Camera frame is not available.');
       return encodeCameraCropCanvas(video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, focusFilter);
     }
@@ -1496,6 +1526,7 @@
           adjustments: createDefaultAdjustments()
         };
         state.pages.push(newPage);
+        if (state.autoSelectNewPages) state.selectedPageIds.add(newPage.id);
         return newPage;
       } finally {
         if (outCanvas && outCanvas !== capCanvas) freeCanvas(outCanvas);
@@ -1532,11 +1563,12 @@
       triggerHapticFeedback([16, 26, 22]);
 
       const modeCfg = getCameraModeConfig();
+      const targetRatio = modeCfg && modeCfg.ratio ? modeCfg.ratio : 0;
       const box = document.getElementById('cameraScannerBox');
       const targetEl = box || shell || video;
       const boxRect = targetEl && targetEl.getBoundingClientRect();
       const rect = (boxRect && boxRect.width > 20 && boxRect.height > 20) ? boxRect : (shell || video).getBoundingClientRect();
-      const viewRatio = (rect.width && rect.height) ? (rect.width / rect.height) : DEFAULT_CAMERA_RATIO;
+      const viewRatio = targetRatio || ((rect.width && rect.height) ? (rect.width / rect.height) : DEFAULT_CAMERA_RATIO);
 
       try {
         const ready = await waitForVideoReady(video, myReqId, 600);
@@ -1547,7 +1579,7 @@
         }
 
         const focusFilter = getCameraFocusCssFilter();
-        const dataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, focusFilter);
+        const dataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, focusFilter, targetRatio);
         if (successCheck) successCheck.classList.remove('hidden');
         setCameraHintText('✓ Document captured');
 
@@ -1922,6 +1954,7 @@
       const action = (opts && opts.action) || 'append';
       const targetIndex = (opts && typeof opts.targetIndex === 'number') ? opts.targetIndex : (state.pages.length - 1);
       const targetList = action === 'append' ? state.pages : [];
+      const existingPageIds = action === 'append' ? new Set(state.pages.map(p => p.id)) : null;
 
       openProgressOverlay(
         fromGallery ? 'Importing Gallery / PDF...' : 'Importing Files...',
@@ -2010,12 +2043,24 @@
 
       let activeSlot = state.activePageIndex;
       if (action === 'replace' && targetList.length && targetIndex >= 0 && targetIndex < state.pages.length) {
+        const replacedPage = state.pages[targetIndex];
+        const wasReplacedSelected = Boolean(replacedPage && state.selectedPageIds.has(replacedPage.id));
         state.pages.splice(targetIndex, 1, ...targetList);
+        if (state.autoSelectNewPages || wasReplacedSelected) {
+          targetList.forEach(p => state.selectedPageIds.add(p.id));
+        }
         activeSlot = targetIndex;
       } else if (action === 'insertAfter' && targetList.length) {
         const insertPos = Math.max(0, Math.min(state.pages.length, targetIndex + 1));
         state.pages.splice(insertPos, 0, ...targetList);
+        if (state.autoSelectNewPages) {
+          targetList.forEach(p => state.selectedPageIds.add(p.id));
+        }
         activeSlot = insertPos;
+      } else if (action === 'append' && existingPageIds && state.autoSelectNewPages) {
+        state.pages.forEach(p => {
+          if (!existingPageIds.has(p.id)) state.selectedPageIds.add(p.id);
+        });
       }
 
       await syncExistingTemplatePagesSize();
@@ -2284,10 +2329,13 @@
     function syncSelectionControlsUI() {
       pruneSelectedPageIds();
       const total = state.pages.length;
+      if (total === 0) {
+        state.autoSelectNewPages = true;
+      }
       const selCount = state.selectedPageIds.size;
       const allChk = document.getElementById('selectAllPagesCheckbox');
       if (allChk) {
-        allChk.checked = total > 0 && selCount === total;
+        allChk.checked = total > 0 ? selCount === total : state.autoSelectNewPages;
         allChk.indeterminate = selCount > 0 && selCount < total;
       }
 
@@ -2327,11 +2375,15 @@
     function togglePageSelection(pageId, checked) {
       if (checked) state.selectedPageIds.add(pageId);
       else state.selectedPageIds.delete(pageId);
+      if (state.pages.length > 0 && state.selectedPageIds.size === state.pages.length) {
+        state.autoSelectNewPages = true;
+      }
       syncPageCardSelectionVisual(pageId);
       syncSelectionControlsUI();
     }
 
     function toggleSelectAllPages(checked) {
+      state.autoSelectNewPages = Boolean(checked);
       if (checked) {
         state.pages.forEach(p => state.selectedPageIds.add(p.id));
       } else {
@@ -4136,7 +4188,9 @@
         adjustments: { ...page.adjustments },
         templateConfig: page.templateConfig ? { ...page.templateConfig } : undefined
       };
+      const shouldSelect = state.autoSelectNewPages || state.selectedPageIds.has(page.id);
       state.pages.splice(state.activePageIndex + 1, 0, clone);
+      if (shouldSelect) state.selectedPageIds.add(clone.id);
       state.activePageIndex++;
       renderActiveViewerPage(true);
       updateWorkspaceUI();
@@ -4740,6 +4794,7 @@
           state.pages.push(newPage);
           state.activePageIndex = state.pages.length - 1;
         }
+        if (state.autoSelectNewPages) state.selectedPageIds.add(newPage.id);
       }
 
       activeViewerImgCache = { src: null, img: null };

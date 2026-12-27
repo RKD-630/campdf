@@ -119,7 +119,7 @@
             <label
               class="px-2.5 py-2 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1.5 cursor-pointer select-none transition"
               title="Select or Deselect All Pages">
-              <input type="checkbox" id="selectAllPagesCheckbox" onchange="toggleSelectAllPages(this.checked)"
+              <input type="checkbox" id="selectAllPagesCheckbox" checked="" onchange="toggleSelectAllPages(this.checked)"
                 class="w-4 h-4 accent-indigo-600 rounded cursor-pointer shrink-0" />
               <span class="hidden lg:inline">Select All</span>
             </label>
@@ -915,7 +915,7 @@
       <div id="cameraViewportWrap"
         class="relative flex-1 min-h-0 w-full bg-black overflow-hidden flex items-center justify-center">
         <video id="cameraVideo" autoplay="" playsinline="" webkit-playsinline="" muted=""
-          class="w-full h-full object-contain"></video>
+          class="w-full h-full object-cover"></video>
 
         <!-- Scanner Light & Live Document Alignment Area matched 1:1 to full uncropped frame -->
         <div id="cameraScannerStage" class="absolute inset-0 z-10 pointer-events-none flex items-center justify-center">
