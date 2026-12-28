@@ -2596,8 +2596,8 @@
       if (delBtn) {
         delBtn.disabled = selCount === 0;
         delBtn.className = selCount > 0
-          ? 'px-2.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-xs font-semibold flex items-center gap-1 text-rose-400 transition'
-          : 'px-2.5 py-2 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1 text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed transition';
+          ? 'p-1.5 sm:px-2.5 sm:py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-xs font-semibold flex items-center gap-1 text-rose-400 transition'
+          : 'p-1.5 sm:px-2.5 sm:py-2 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1 text-rose-400 disabled:opacity-40 disabled:cursor-not-allowed transition';
       }
       if (delCountEl) {
         delCountEl.textContent = String(selCount);
@@ -2893,20 +2893,20 @@
       const cropBtn = document.getElementById('viewerCropBtn');
       if (cropBtn) {
         cropBtn.className = cropOpen
-          ? 'px-2 sm:px-2.5 py-2 rounded-xl bg-amber-500/20 border border-amber-400 text-amber-400 text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition'
-          : 'px-2 sm:px-2.5 py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition';
+          ? 'p-1.5 sm:px-2.5 sm:py-2 rounded-xl bg-amber-500/20 border border-amber-400 text-amber-400 text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition'
+          : 'p-1.5 sm:px-2.5 sm:py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition';
       }
       const brightBtn = document.getElementById('viewerBrightnessBtn');
       if (brightBtn) {
         brightBtn.className = brightnessOpen
-          ? 'px-2 sm:px-2.5 py-2 rounded-xl bg-sky-500/20 border border-sky-400 text-sky-400 text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition'
-          : 'px-2 sm:px-2.5 py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition';
+          ? 'p-1.5 sm:px-2.5 sm:py-2 rounded-xl bg-sky-500/20 border border-sky-400 text-sky-400 text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition'
+          : 'p-1.5 sm:px-2.5 sm:py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition';
       }
       const eraserBtn = document.getElementById('viewerEraserBtn');
       if (eraserBtn) {
         eraserBtn.className = eraserOpen
-          ? 'px-2 sm:px-2.5 py-2 rounded-xl bg-rose-500/20 border border-rose-400 text-rose-400 text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition'
-          : 'px-2 sm:px-2.5 py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition';
+          ? 'p-1.5 sm:px-2.5 sm:py-2 rounded-xl bg-rose-500/20 border border-rose-400 text-rose-400 text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition'
+          : 'p-1.5 sm:px-2.5 sm:py-2 rounded-xl t-elevated border text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition';
       }
       if (shouldShow) {
         renderFilterTemplatesBar();
