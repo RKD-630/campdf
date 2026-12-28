@@ -977,6 +977,115 @@
       }
     }
 
+    function detectWhitePageQuad(data, w, h) {
+      const len = w * h;
+      const luma = new Uint8Array(len);
+      const chroma = new Uint8Array(len);
+      const whiteScore = new Uint8Array(len);
+      const hist = new Uint32Array(256);
+
+      for (let i = 0, p = 0; i < len; i++, p += 4) {
+        const r = data[p], g = data[p + 1], b = data[p + 2];
+        const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        const y = (r * 77 + g * 150 + b * 29) >> 8;
+        const c = mx - mn;
+        const ws = Math.max(0, Math.min(255, Math.round(y - c * 0.7)));
+        luma[i] = y;
+        chroma[i] = c;
+        whiteScore[i] = ws;
+        hist[ws]++;
+      }
+
+      const percentile = q => {
+        const target = Math.floor(len * q);
+        let acc = 0;
+        for (let v = 0; v < 256; v++) {
+          acc += hist[v];
+          if (acc >= target) return v;
+        }
+        return 255;
+      };
+
+      const p10 = percentile(0.10);
+      const p85 = percentile(0.85);
+      const sep = p85 - p10;
+      if (p85 < 110 || sep < 18) return null;
+
+      const thresh = Math.max(108, Math.round(p10 + sep * 0.48));
+      const mask = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        if (whiteScore[i] >= thresh && luma[i] >= 100 && chroma[i] <= 75) {
+          mask[i] = 1;
+        }
+      }
+
+      // Find largest connected white object (page-like region)
+      const visited = new Uint8Array(len);
+      const queue = new Int32Array(len);
+      let bestCount = 0;
+      let bestStats = null;
+
+      for (let start = 0; start < len; start++) {
+        if (!mask[start] || visited[start]) continue;
+        let head = 0, tail = 0;
+        queue[tail++] = start;
+        visited[start] = 1;
+
+        let minX = w, maxX = 0, minY = h, maxY = 0;
+        let minSum = 1e9, maxSum = -1e9, minDiff = 1e9, maxDiff = -1e9;
+        let tlX = 0, tlY = 0, trX = 0, trY = 0, brX = 0, brY = 0, blX = 0, blY = 0;
+
+        while (head < tail) {
+          const idx = queue[head++];
+          const x = idx % w;
+          const y = (idx - x) / w;
+
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+
+          const s = x + y;
+          const d = x - y;
+          if (s < minSum) { minSum = s; tlX = x; tlY = y; }
+          if (s > maxSum) { maxSum = s; brX = x; brY = y; }
+          if (d > maxDiff) { maxDiff = d; trX = x; trY = y; }
+          if (d < minDiff) { minDiff = d; blX = x; blY = y; }
+
+          if (x > 0) { const n = idx - 1; if (mask[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+          if (x + 1 < w) { const n = idx + 1; if (mask[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+          if (y > 0) { const n = idx - w; if (mask[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+          if (y + 1 < h) { const n = idx + w; if (mask[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+        }
+
+        if (tail > bestCount) {
+          bestCount = tail;
+          bestStats = {
+            count: tail,
+            minX, maxX, minY, maxY,
+            tl: { x: tlX / w, y: tlY / h },
+            tr: { x: (trX + 1) / w, y: trY / h },
+            br: { x: (brX + 1) / w, y: (brY + 1) / h },
+            bl: { x: blX / w, y: (blY + 1) / h }
+          };
+        }
+      }
+
+      if (!bestStats) return null;
+      const areaFrac = bestStats.count / len;
+      if (areaFrac < 0.08 || areaFrac > 0.94) return null;
+
+      const bboxW = Math.max(1, bestStats.maxX - bestStats.minX + 1);
+      const bboxH = Math.max(1, bestStats.maxY - bestStats.minY + 1);
+      const rectangularity = bestStats.count / (bboxW * bboxH);
+      if (bboxW < w * 0.22 || bboxH < h * 0.22 || rectangularity < 0.45) return null;
+
+      const quad = [bestStats.tl, bestStats.tr, bestStats.br, bestStats.bl];
+      if (!isCropQuadValid(quad)) return null;
+      return quad;
+    }
+
     function detectDocumentQuadInVideo(video, box, targetRatio) {
       if (!video || !video.videoWidth || !video.videoHeight) return null;
       const viewRatio = targetRatio || ((box && box.clientWidth && box.clientHeight) ? (box.clientWidth / box.clientHeight) : DEFAULT_CAMERA_RATIO);
@@ -996,6 +1105,12 @@
 
       ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h);
       const data = ctx.getImageData(0, 0, w, h).data;
+
+      // Primary: detect bright white paper/page region against background
+      const whiteQuad = detectWhitePageQuad(data, w, h);
+      if (whiteQuad) return whiteQuad;
+
+      // Fallback: gradient boundary detection for darker or colored pages
       const gray = new Uint8Array(w * h);
       for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
         gray[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
