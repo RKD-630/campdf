@@ -173,20 +173,20 @@
     /* Camera Document Scanner Light Sweep (Up & Down) */
     @keyframes cameraScanSweep {
       0% {
-        top: 3%;
+        top: 0;
       }
       50% {
-        top: calc(97% - 3px);
+        top: calc(100% - 3px);
       }
       100% {
-        top: 3%;
+        top: 0;
       }
     }
 
     .camera-scanner-beam {
       position: absolute;
-      left: 2%;
-      right: 2%;
+      left: 0;
+      right: 0;
       height: 3px;
       border-radius: 9999px;
       background: linear-gradient(90deg, transparent 0%, #34d399 18%, #38bdf8 50%, #34d399 82%, transparent 100%);
@@ -200,8 +200,8 @@
     .camera-scanner-beam::after {
       content: '';
       position: absolute;
-      left: 4%;
-      right: 4%;
+      left: 0;
+      right: 0;
       top: -28px;
       height: 58px;
       background: radial-gradient(ellipse at center, rgba(52, 211, 153, 0.30) 0%, rgba(56, 189, 248, 0.14) 45%, transparent 75%);

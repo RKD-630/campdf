@@ -958,6 +958,14 @@
               <div></div>
             </div>
 
+            <!-- Live Detected Document Boundary Overlay -->
+            <svg id="cameraDocDetectSvg" class="hidden absolute inset-0 w-full h-full pointer-events-none"
+              viewBox="0 0 1000 1000" preserveAspectRatio="none">
+              <polygon id="cameraDocDetectPoly" points=""
+                fill="rgba(16, 185, 129, 0.12)" stroke="#34d399" stroke-width="6"
+                vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+            </svg>
+
             <!-- Animated Scanner Light Sweeping Up & Down -->
             <div id="cameraScannerBeam" class="camera-scanner-beam"></div>
 

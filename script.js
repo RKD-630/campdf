@@ -50,6 +50,7 @@
       cameraCaptureMode: 'document',
       cameraTorchOn: false,
       cameraGridVisible: false,
+      cameraDocDetected: false,
       cameraFocusMode: 'auto',
       cameraFocusLevel: 0.5,
       cameraFocusHwSupported: false,
@@ -449,6 +450,7 @@
     }
 
     function getCameraIdleHint() {
+      if (state.cameraDocDetected) return 'Document detected • Ready to scan';
       return getCameraModeConfig().idleHint;
     }
 
@@ -901,35 +903,247 @@
         if (sRect.width > 0 && sRect.height > 0) {
           let boxW = sRect.width;
           let boxH = sRect.height;
-          if (video && video.videoWidth > 0 && video.videoHeight > 0) {
-            const vRect = video.getBoundingClientRect();
-            const fitW = vRect.width > 0 ? vRect.width : sRect.width;
-            const fitH = vRect.height > 0 ? vRect.height : sRect.height;
-            const scale = Math.min(fitW / video.videoWidth, fitH / video.videoHeight);
-            const renderW = video.videoWidth * scale;
-            const renderH = video.videoHeight * scale;
-            if (targetRatio > 0) {
-              const maxW = Math.min(sRect.width, renderW);
-              const maxH = Math.min(sRect.height, renderH);
-              boxW = Math.min(maxW, maxH * targetRatio);
-              boxH = boxW / targetRatio;
-            } else {
-              boxW = Math.min(sRect.width, renderW);
-              boxH = Math.min(sRect.height, renderH);
-            }
+          if (targetRatio > 0) {
+            boxW = Math.min(sRect.width, sRect.height * targetRatio);
+            boxH = boxW / targetRatio;
+          } else if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+            const scale = Math.min(sRect.width / video.videoWidth, sRect.height / video.videoHeight);
+            boxW = Math.min(sRect.width, video.videoWidth * scale);
+            boxH = Math.min(sRect.height, video.videoHeight * scale);
           } else {
-            const natRatio = targetRatio > 0 ? targetRatio : (3 / 4);
+            const natRatio = 3 / 4;
             boxW = Math.min(sRect.width, sRect.height * natRatio);
             boxH = Math.min(sRect.height, boxW / natRatio);
           }
-          box.style.width = `${Math.max(40, Math.round(boxW))}px`;
-          box.style.height = `${Math.max(40, Math.round(boxH))}px`;
+          const finalW = Math.max(40, Math.round(boxW));
+          const finalH = Math.max(40, Math.round(boxH));
+          box.style.width = `${finalW}px`;
+          box.style.height = `${finalH}px`;
+          if (video) {
+            if (targetRatio > 0) {
+              video.classList.remove('object-contain');
+              video.classList.add('object-cover');
+              video.style.width = `${finalW}px`;
+              video.style.height = `${finalH}px`;
+              video.style.flexShrink = '0';
+            } else {
+              video.classList.remove('object-cover');
+              video.classList.add('object-contain');
+              video.style.width = '';
+              video.style.height = '';
+              video.style.flexShrink = '';
+            }
+          }
         } else {
           box.style.width = '100%';
           box.style.height = '100%';
         }
       }
       resetCameraScanHint();
+    }
+
+    let cameraDocDetectTimer = null;
+    let cameraDocDetectCanvas = null;
+    let cameraDocSmoothedQuad = null;
+    let cameraDocMissStreak = 0;
+
+    function updateCameraDocDetectionUI(quadNorm) {
+      const svg = document.getElementById('cameraDocDetectSvg');
+      const poly = document.getElementById('cameraDocDetectPoly');
+      const dot = document.getElementById('cameraScanDot');
+      const detected = Boolean(quadNorm && quadNorm.length === 4);
+      const changed = state.cameraDocDetected !== detected;
+      state.cameraDocDetected = detected;
+
+      if (svg && poly) {
+        if (detected) {
+          const pts = quadNorm
+            .map(p => `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`)
+            .join(' ');
+          poly.setAttribute('points', pts);
+          svg.classList.remove('hidden');
+        } else {
+          poly.setAttribute('points', '');
+          svg.classList.add('hidden');
+        }
+      }
+      if (dot) {
+        dot.className = detected
+          ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0 transition-all'
+          : 'w-1.5 h-1.5 rounded-full bg-emerald-400/70 shrink-0 transition-all';
+      }
+      if (changed && !cameraScanHintTimer && !isCapturingCamera) {
+        setCameraHintText(getCameraIdleHint());
+      }
+    }
+
+    function detectDocumentQuadInVideo(video, box, targetRatio) {
+      if (!video || !video.videoWidth || !video.videoHeight) return null;
+      const viewRatio = targetRatio || ((box && box.clientWidth && box.clientHeight) ? (box.clientWidth / box.clientHeight) : DEFAULT_CAMERA_RATIO);
+      const crop = getCameraVisibleCropRect(video, box, viewRatio, targetRatio);
+      if (!crop || crop.sw < 32 || crop.sh < 32) return null;
+
+      const maxDim = 160;
+      const scale = Math.min(1, maxDim / Math.max(crop.sw, crop.sh));
+      const w = Math.max(48, Math.round(crop.sw * scale));
+      const h = Math.max(36, Math.round(crop.sh * scale));
+
+      if (!cameraDocDetectCanvas) cameraDocDetectCanvas = document.createElement('canvas');
+      cameraDocDetectCanvas.width = w;
+      cameraDocDetectCanvas.height = h;
+      const ctx = cameraDocDetectCanvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+
+      ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      const gray = new Uint8Array(w * h);
+      for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+        gray[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
+      }
+
+      const grad = new Float32Array(w * h);
+      const rowEnergy = new Float32Array(h);
+      const colEnergy = new Float32Array(w);
+      let gradSum = 0;
+      for (let y = 1; y < h - 1; y++) {
+        const rowOff = y * w;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = rowOff + x;
+          const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
+          const gy = Math.abs(gray[idx + w] - gray[idx - w]);
+          const g = gx + gy;
+          grad[idx] = g;
+          gradSum += g;
+          rowEnergy[y] += gy;
+          colEnergy[x] += gx;
+        }
+      }
+
+      const meanGrad = gradSum / Math.max(1, (w - 2) * (h - 2));
+      if (meanGrad < 4) return null;
+
+      const pickOuterPeak = (arr, start, end, dir, minVal) => {
+        let bestIdx = -1;
+        let bestVal = 0;
+        const margin = 3;
+        if (dir > 0) {
+          for (let i = start + margin; i <= end; i++) {
+            const v = arr[i] + arr[i - 1] * 0.5 + arr[i + 1] * 0.5;
+            if (v > bestVal) { bestVal = v; bestIdx = i; }
+            if (bestIdx !== -1 && v > minVal && i - bestIdx >= 4) break;
+          }
+        } else {
+          for (let i = end - margin; i >= start; i--) {
+            const v = arr[i] + arr[i - 1] * 0.5 + arr[i + 1] * 0.5;
+            if (v > bestVal) { bestVal = v; bestIdx = i; }
+            if (bestIdx !== -1 && v > minVal && bestIdx - i >= 4) break;
+          }
+        }
+        return bestVal >= minVal ? bestIdx : -1;
+      };
+
+      const minRowScore = meanGrad * (w - 2) * 0.95;
+      const minColScore = meanGrad * (h - 2) * 0.95;
+      const yTop = pickOuterPeak(rowEnergy, 1, Math.floor(h * 0.42), 1, minRowScore);
+      const yBot = pickOuterPeak(rowEnergy, Math.ceil(h * 0.58), h - 2, -1, minRowScore);
+      const xLeft = pickOuterPeak(colEnergy, 1, Math.floor(w * 0.42), 1, minColScore);
+      const xRight = pickOuterPeak(colEnergy, Math.ceil(w * 0.58), w - 2, -1, minColScore);
+
+      if (yTop < 0 || yBot < 0 || xLeft < 0 || xRight < 0) return null;
+      const boxW = xRight - xLeft;
+      const boxH = yBot - yTop;
+      if (boxW < w * 0.30 || boxH < h * 0.30) return null;
+
+      // Verify paper interior vs border brightness or clear edge strength around the 4 sides
+      let innerLumaSum = 0, innerCnt = 0;
+      const ix0 = Math.round(xLeft + boxW * 0.25), ix1 = Math.round(xRight - boxW * 0.25);
+      const iy0 = Math.round(yTop + boxH * 0.25), iy1 = Math.round(yBot - boxH * 0.25);
+      for (let y = iy0; y <= iy1; y += 2) {
+        const off = y * w;
+        for (let x = ix0; x <= ix1; x += 2) {
+          innerLumaSum += gray[off + x];
+          innerCnt++;
+        }
+      }
+      const innerMean = innerLumaSum / Math.max(1, innerCnt);
+      if (innerMean < 45) return null;
+
+      // Refine slight perspective tilt along each side
+      const refineSideY = (xStart, xEnd, yGuess) => {
+        const yMin = Math.max(1, yGuess - 5);
+        const yMax = Math.min(h - 2, yGuess + 5);
+        let bestY = yGuess, bestScore = -1;
+        for (let y = yMin; y <= yMax; y++) {
+          let s = 0;
+          const off = y * w;
+          for (let x = xStart; x <= xEnd; x++) s += grad[off + x];
+          if (s > bestScore) { bestScore = s; bestY = y; }
+        }
+        return bestY;
+      };
+      const refineSideX = (yStart, yEnd, xGuess) => {
+        const xMin = Math.max(1, xGuess - 5);
+        const xMax = Math.min(w - 2, xGuess + 5);
+        let bestX = xGuess, bestScore = -1;
+        for (let x = xMin; x <= xMax; x++) {
+          let s = 0;
+          for (let y = yStart; y <= yEnd; y++) s += grad[y * w + x];
+          if (s > bestScore) { bestScore = s; bestX = x; }
+        }
+        return bestX;
+      };
+
+      const midX = Math.round((xLeft + xRight) / 2);
+      const midY = Math.round((yTop + yBot) / 2);
+      const tl = { x: refineSideX(yTop, midY, xLeft) / w, y: refineSideY(xLeft, midX, yTop) / h };
+      const tr = { x: refineSideX(yTop, midY, xRight) / w, y: refineSideY(midX, xRight, yTop) / h };
+      const br = { x: refineSideX(midY, yBot, xRight) / w, y: refineSideY(midX, xRight, yBot) / h };
+      const bl = { x: refineSideX(midY, yBot, xLeft) / w, y: refineSideY(xLeft, midX, yBot) / h };
+      const quad = [tl, tr, br, bl];
+      if (!isCropQuadValid(quad)) return null;
+      return quad;
+    }
+
+    function stopCameraDocumentDetection() {
+      clearInterval(cameraDocDetectTimer);
+      cameraDocDetectTimer = null;
+      cameraDocSmoothedQuad = null;
+      cameraDocMissStreak = 0;
+      updateCameraDocDetectionUI(null);
+      freeCanvas(cameraDocDetectCanvas);
+      cameraDocDetectCanvas = null;
+    }
+
+    function startCameraDocumentDetection() {
+      stopCameraDocumentDetection();
+      cameraDocDetectTimer = setInterval(() => {
+        const modal = document.getElementById('cameraModal');
+        const video = document.getElementById('cameraVideo');
+        const box = document.getElementById('cameraScannerBox');
+        if (!modal || modal.classList.contains('hidden') || !state.cameraStream || isCapturingCamera) return;
+        const modeCfg = getCameraModeConfig();
+        const targetRatio = modeCfg && modeCfg.ratio ? modeCfg.ratio : 0;
+        const quad = detectDocumentQuadInVideo(video, box, targetRatio);
+        if (quad) {
+          cameraDocMissStreak = 0;
+          if (!cameraDocSmoothedQuad) {
+            cameraDocSmoothedQuad = quad;
+          } else {
+            const alpha = 0.45;
+            cameraDocSmoothedQuad = cameraDocSmoothedQuad.map((prev, i) => ({
+              x: prev.x + (quad[i].x - prev.x) * alpha,
+              y: prev.y + (quad[i].y - prev.y) * alpha
+            }));
+          }
+          updateCameraDocDetectionUI(cameraDocSmoothedQuad);
+        } else {
+          cameraDocMissStreak++;
+          if (cameraDocMissStreak >= 3) {
+            cameraDocSmoothedQuad = null;
+            updateCameraDocDetectionUI(null);
+          }
+        }
+      }, 220);
     }
 
     function initCameraControls() {
@@ -1368,12 +1582,14 @@
       }
       syncCameraFocusUI();
       syncCameraScannerLayout();
+      startCameraDocumentDetection();
       resetCameraScanHint();
     }
 
     function stopCameraStream() {
       isStoppingCameraStream = true;
       try {
+        stopCameraDocumentDetection();
         state.cameraTorchOn = false;
         if (state.cameraStream) {
           state.cameraStream.getTracks().forEach(t => {
@@ -1386,6 +1602,9 @@
           try { video.pause(); } catch (_) {}
           video.srcObject = null;
           video.style.filter = '';
+          video.style.width = '';
+          video.style.height = '';
+          video.style.flexShrink = '';
         }
         cameraFocusHwPending = null;
         state.cameraMaxClarityFilter = '';
