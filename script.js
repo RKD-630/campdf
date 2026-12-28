@@ -421,9 +421,10 @@
       });
     }
 
-    const DEFAULT_CAMERA_RATIO = 16 / 9;
+    const DEFAULT_CAMERA_RATIO = 9 / 16;
+    const CAMERA_DOCUMENT_RATIO = 16 / 9;
     const CAMERA_CAPTURE_MODES = {
-      document: { label: 'Document', enhanceMode: 'crystal', convertA4: true,  idleHint: 'Document • 2× tap max focus' },
+      document: { label: 'Document', enhanceMode: 'crystal', convertA4: false, ratio: CAMERA_DOCUMENT_RATIO, idleHint: 'Document (16:9) • 2× tap max focus' },
       idcard:   { label: 'ID Card',  enhanceMode: 'crystal', convertA4: false, idleHint: 'ID Card • 2× tap max focus' },
       receipt:  { label: 'Receipt',  enhanceMode: 'bw',      convertA4: true,  idleHint: 'Receipt • 2× tap max focus' },
       card:     { label: 'Business Card', enhanceMode: 'magic', convertA4: false, idleHint: 'Business Card • 2× tap max focus' }
@@ -494,6 +495,7 @@
       state.cameraCaptureMode = mode;
       triggerHapticFeedback(12);
       syncCameraCaptureModeUI();
+      syncCameraScannerLayout();
       flashCameraScanHint(`${CAMERA_CAPTURE_MODES[mode].label} mode`, 1000);
     }
 
@@ -870,9 +872,29 @@
       const stage = document.getElementById('cameraScannerStage');
       const box = document.getElementById('cameraScannerBox');
       const video = document.getElementById('cameraVideo');
+      const modeCfg = getCameraModeConfig();
+      const targetRatio = modeCfg && modeCfg.ratio ? modeCfg.ratio : 0;
+
       if (shell) {
         const isDesktopViewport = window.innerWidth >= 768 && window.innerHeight >= 620;
-        shell.style.aspectRatio = isDesktopViewport ? '16 / 9' : '';
+        if (isDesktopViewport) {
+          if (targetRatio > 0) {
+            shell.style.aspectRatio = '16 / 9';
+            shell.style.width = 'min(94vw, calc(92dvh * 16 / 9), 1120px)';
+            shell.style.height = 'auto';
+            shell.style.maxHeight = '92dvh';
+          } else {
+            shell.style.aspectRatio = '9 / 16';
+            shell.style.width = 'auto';
+            shell.style.height = 'min(92dvh, 860px)';
+            shell.style.maxHeight = '';
+          }
+        } else {
+          shell.style.aspectRatio = '';
+          shell.style.width = '';
+          shell.style.height = '';
+          shell.style.maxHeight = '';
+        }
       }
       if (stage && box) {
         const sRect = stage.getBoundingClientRect();
@@ -886,10 +908,17 @@
             const scale = Math.min(fitW / video.videoWidth, fitH / video.videoHeight);
             const renderW = video.videoWidth * scale;
             const renderH = video.videoHeight * scale;
-            boxW = Math.min(sRect.width, renderW, renderH * DEFAULT_CAMERA_RATIO);
-            boxH = Math.min(sRect.height, boxW / DEFAULT_CAMERA_RATIO);
+            if (targetRatio > 0) {
+              const maxW = Math.min(sRect.width, renderW);
+              const maxH = Math.min(sRect.height, renderH);
+              boxW = Math.min(maxW, maxH * targetRatio);
+              boxH = boxW / targetRatio;
+            } else {
+              boxW = Math.min(sRect.width, renderW);
+              boxH = Math.min(sRect.height, renderH);
+            }
           } else {
-            const natRatio = DEFAULT_CAMERA_RATIO;
+            const natRatio = targetRatio > 0 ? targetRatio : (3 / 4);
             boxW = Math.min(sRect.width, sRect.height * natRatio);
             boxH = Math.min(sRect.height, boxW / natRatio);
           }
@@ -1235,17 +1264,19 @@
       state.cameraCaptureMode = 'document';
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
-      // High-res 16:9 sensor stream for 16:9 camera screen ratio
-      const prefRatio = DEFAULT_CAMERA_RATIO;
-      const prefW = 1920;
-      const prefH = 1080;
+      const modeCfg = getCameraModeConfig();
+      const targetRatio = modeCfg && modeCfg.ratio ? modeCfg.ratio : 0;
+      const isPortrait = window.innerHeight >= window.innerWidth;
+      const prefRatio = targetRatio || (isPortrait ? (3 / 4) : (4 / 3));
+      const prefW = targetRatio ? 1920 : (isPortrait ? 1440 : 1920);
+      const prefH = targetRatio ? 1080 : (isPortrait ? 1920 : 1440);
 
       // Mobile-compatible rear camera constraints cascade (auto-adapts to device sensor & WebViews)
       const attempts = [
         { video: { facingMode: { exact: 'environment' }, aspectRatio: { ideal: prefRatio }, width: { ideal: prefW }, height: { ideal: prefH } }, audio: false },
         { video: { facingMode: { ideal: 'environment' }, aspectRatio: { ideal: prefRatio }, width: { ideal: prefW }, height: { ideal: prefH } }, audio: false },
         { video: { facingMode: { exact: 'environment' } }, audio: false },
-        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: targetRatio ? 720 : 960 } }, audio: false },
         { video: { facingMode: { ideal: 'environment' } }, audio: false },
         { video: true, audio: false }
       ];
@@ -1411,7 +1442,25 @@
       }
     }
 
-    function getCameraVisibleCropRect(video, box, viewRatio = DEFAULT_CAMERA_RATIO) {
+    function normalizeCropRectRatio(rect, vw, vh, targetRatio) {
+      if (!rect || !targetRatio || targetRatio <= 0.1) return rect;
+      let { sx, sy, sw, sh } = rect;
+      const curRatio = sw / Math.max(1, sh);
+      if (Math.abs(curRatio - targetRatio) > 0.002) {
+        if (curRatio > targetRatio) {
+          const nextSw = Math.min(vw, Math.max(1, Math.round(sh * targetRatio)));
+          sx = Math.max(0, Math.min(vw - nextSw, sx + Math.round((sw - nextSw) / 2)));
+          sw = nextSw;
+        } else {
+          const nextSh = Math.min(vh, Math.max(1, Math.round(sw / targetRatio)));
+          sy = Math.max(0, Math.min(vh - nextSh, sy + Math.round((sh - nextSh) / 2)));
+          sh = nextSh;
+        }
+      }
+      return { sx, sy, sw, sh };
+    }
+
+    function getCameraVisibleCropRect(video, box, viewRatio = DEFAULT_CAMERA_RATIO, enforceRatio = 0) {
       const vw = video && video.videoWidth;
       const vh = video && video.videoHeight;
       if (!vw || !vh) return null;
@@ -1438,7 +1487,7 @@
           const sy = Math.max(0, Math.round(((interTop - renderTop) / renderH) * vh));
           const sw = Math.min(vw - sx, Math.max(1, Math.round((interW / renderW) * vw)));
           const sh = Math.min(vh - sy, Math.max(1, Math.round((interH / renderH) * vh)));
-          return { sx, sy, sw, sh };
+          return normalizeCropRectRatio({ sx, sy, sw, sh }, vw, vh, enforceRatio);
         }
       }
 
@@ -1456,11 +1505,11 @@
       const sh = Math.min(vh, Math.max(1, Math.round(coverH)));
       const sx = Math.max(0, Math.round((vw - sw) / 2));
       const sy = Math.max(0, Math.round((vh - sh) / 2));
-      return { sx, sy, sw, sh };
+      return normalizeCropRectRatio({ sx, sy, sw, sh }, vw, vh, enforceRatio);
     }
 
-    function captureVisibleScannerRegion(video, box, viewRatio, focusFilter = '') {
-      const cropRect = getCameraVisibleCropRect(video, box, viewRatio);
+    function captureVisibleScannerRegion(video, box, viewRatio, focusFilter = '', enforceRatio = 0) {
+      const cropRect = getCameraVisibleCropRect(video, box, viewRatio, enforceRatio);
       if (!cropRect) throw new Error('Camera frame is not available.');
       return encodeCameraCropCanvas(video, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, focusFilter);
     }
@@ -1540,11 +1589,12 @@
       triggerHapticFeedback([16, 26, 22]);
 
       const modeCfg = getCameraModeConfig();
+      const targetRatio = modeCfg && modeCfg.ratio ? modeCfg.ratio : 0;
       const box = document.getElementById('cameraScannerBox');
       const targetEl = box || shell || video;
       const boxRect = targetEl && targetEl.getBoundingClientRect();
       const rect = (boxRect && boxRect.width > 20 && boxRect.height > 20) ? boxRect : (shell || video).getBoundingClientRect();
-      const viewRatio = (rect.width && rect.height) ? (rect.width / rect.height) : DEFAULT_CAMERA_RATIO;
+      const viewRatio = targetRatio || ((rect.width && rect.height) ? (rect.width / rect.height) : DEFAULT_CAMERA_RATIO);
 
       try {
         const ready = await waitForVideoReady(video, myReqId, 600);
@@ -1555,7 +1605,7 @@
         }
 
         const focusFilter = getCameraFocusCssFilter();
-        const dataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, focusFilter);
+        const dataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, focusFilter, targetRatio);
         if (successCheck) successCheck.classList.remove('hidden');
         setCameraHintText('✓ Document captured');
 
