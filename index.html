@@ -723,35 +723,49 @@
       <div class="max-w-2xl mx-auto space-y-2">
         <div class="text-[11px] sm:text-xs font-semibold t-text-muted">Drag 4 corners or 4 edge middle points</div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
+        <div class="flex items-center justify-between gap-2 flex-nowrap">
+          <div class="flex items-center gap-2 shrink-0">
             <button type="button" id="cropRotateRightBtn" onclick="rotateCropPage(90)"
-              class="px-3 py-1.5 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1.5 transition"
+              class="p-2.5 sm:px-3 sm:py-1.5 rounded-xl t-elevated border text-xs font-semibold flex items-center justify-center gap-1.5 transition"
               title="Rotate Right 90°" aria-label="Rotate Right">
               <svg class="w-4 h-4 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
                 <path d="M21 3v5h-5" />
               </svg>
-              <span>Rotate Right</span>
+              <span class="hidden sm:inline">Rotate Right</span>
             </button>
             <button type="button" id="cropRotateLeftBtn" onclick="rotateCropPage(-90)"
-              class="px-3 py-1.5 rounded-xl t-elevated border text-xs font-semibold flex items-center gap-1.5 transition"
+              class="p-2.5 sm:px-3 sm:py-1.5 rounded-xl t-elevated border text-xs font-semibold flex items-center justify-center gap-1.5 transition"
               title="Rotate Left 90°" aria-label="Rotate Left">
               <svg class="w-4 h-4 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
                 <path d="M3 3v5h5" />
               </svg>
-              <span>Rotate Left</span>
+              <span class="hidden sm:inline">Rotate Left</span>
             </button>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 shrink-0">
             <button type="button" onclick="exitCropMode(true)"
-              class="px-3.5 py-1.5 rounded-xl t-elevated border text-xs font-semibold transition">Cancel</button>
+              class="p-2.5 sm:px-3.5 sm:py-1.5 rounded-xl t-elevated border text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+              title="Cancel Crop" aria-label="Cancel Crop">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+              <span class="hidden sm:inline">Cancel</span>
+            </button>
             <button type="button" onclick="applyCropSelection()"
-              class="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs text-slate-950 font-bold shadow-md shadow-amber-500/25 transition">Apply
-              Crop</button>
+              class="p-2.5 sm:px-4 sm:py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs text-slate-950 font-bold shadow-md shadow-amber-500/25 flex items-center justify-center gap-1.5 transition"
+              title="Apply Crop" aria-label="Apply Crop">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+              <span class="hidden sm:inline">Apply Crop</span>
+            </button>
           </div>
         </div>
       </div>
