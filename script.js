@@ -51,6 +51,7 @@
       cameraTorchOn: false,
       cameraGridVisible: false,
       cameraDocDetected: false,
+      cameraManualCrop: false,
       cameraFocusMode: 'auto',
       cameraFocusLevel: 0.5,
       cameraFocusHwSupported: false,
@@ -450,7 +451,14 @@
     }
 
     function getCameraIdleHint() {
-      if (state.cameraDocDetected) return 'Document detected • Ready to scan';
+      if (state.cameraDocDetected) {
+        return state.cameraManualCrop
+          ? 'Document detected • Manual crop ON'
+          : 'Document detected • Auto-crop ready';
+      }
+      if (state.cameraManualCrop) {
+        return `${getCameraModeConfig().label} • Manual crop ON`;
+      }
       return getCameraModeConfig().idleHint;
     }
 
@@ -1497,9 +1505,28 @@
       }, true);
     }
 
+    function syncCameraManualCropUI() {
+      const btn = document.getElementById('cameraManualCropBtn');
+      const active = Boolean(state.cameraManualCrop);
+      if (btn) {
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.className = active
+          ? 'p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/70 text-amber-200 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 backdrop-blur-sm transition'
+          : 'p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-slate-300 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 backdrop-blur-sm transition';
+      }
+    }
+
+    function toggleCameraManualCrop() {
+      state.cameraManualCrop = !state.cameraManualCrop;
+      triggerHapticFeedback(12);
+      syncCameraManualCropUI();
+      flashCameraScanHint(state.cameraManualCrop ? 'Manual Crop ON' : 'Auto-Crop ON', 1100);
+    }
+
     async function openCameraModal() {
       resetAppViewportZoom();
       state.cameraTorchOn = false;
+      state.cameraManualCrop = false;
       state.cameraCaptureMode = 'document';
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
@@ -1511,6 +1538,7 @@
       cameraBatchCount = 0;
       syncCameraCaptureModeUI();
       syncCameraMultiPageUI();
+      syncCameraManualCropUI();
       const reticle = document.getElementById('cameraFocusReticle');
       if (reticle) {
         reticle.classList.add('hidden');
@@ -1894,6 +1922,28 @@
       }
     }
 
+    async function autoCropDataUrlToQuad(dataUrl, quadNorm) {
+      if (!isValidImageDataUrl(dataUrl) || !Array.isArray(quadNorm) || quadNorm.length !== 4 || !isCropQuadValid(quadNorm)) {
+        return dataUrl;
+      }
+      const img = await loadImage(dataUrl);
+      const outCanvas = document.createElement('canvas');
+      try {
+        const srcPts = quadNorm.map(p => ({
+          x: Math.max(0, Math.min(img.naturalWidth, p.x * img.naturalWidth)),
+          y: Math.max(0, Math.min(img.naturalHeight, p.y * img.naturalHeight))
+        }));
+        warpCropQuadToCanvas(img, srcPts, outCanvas);
+        if (outCanvas.width < 32 || outCanvas.height < 32) return dataUrl;
+        const cropped = outCanvas.toDataURL('image/jpeg', 0.94);
+        return isValidImageDataUrl(cropped) ? cropped : dataUrl;
+      } catch (_) {
+        return dataUrl;
+      } finally {
+        freeCanvas(outCanvas);
+      }
+    }
+
     async function captureCameraPhoto() {
       if (isCapturingCamera) return;
       const video = document.getElementById('cameraVideo');
@@ -1938,12 +1988,25 @@
           throw new Error('Camera is not ready or was closed. Tap Retry Camera.');
         }
 
-        const focusFilter = getCameraFocusCssFilter();
-        const dataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, focusFilter, targetRatio);
-        if (successCheck) successCheck.classList.remove('hidden');
-        setCameraHintText('✓ Document captured');
+        const detectedQuad = (cameraDocSmoothedQuad && cameraDocSmoothedQuad.length === 4)
+          ? cloneCropCorners(cameraDocSmoothedQuad)
+          : detectDocumentQuadInVideo(video, targetEl, targetRatio);
 
-        const newPage = await addCapturedPhotoAsA4Page(dataUrl, modeCfg);
+        const focusFilter = getCameraFocusCssFilter();
+        const rawDataUrl = captureVisibleScannerRegion(video, targetEl, viewRatio, focusFilter, targetRatio);
+        let finalDataUrl = rawDataUrl;
+        let didAutoCrop = false;
+
+        if (!state.cameraManualCrop && detectedQuad && isCropQuadValid(detectedQuad)) {
+          setCameraHintText('Auto-cropping document...');
+          finalDataUrl = await autoCropDataUrlToQuad(rawDataUrl, detectedQuad);
+          didAutoCrop = finalDataUrl !== rawDataUrl;
+        }
+
+        if (successCheck) successCheck.classList.remove('hidden');
+        setCameraHintText(didAutoCrop ? '✓ Document auto-cropped' : '✓ Document captured');
+
+        const newPage = await addCapturedPhotoAsA4Page(finalDataUrl, modeCfg);
         await syncExistingTemplatePagesSize();
         updateWorkspaceUI();
 
@@ -1961,8 +2024,12 @@
         await new Promise(r => setTimeout(r, 200));
         if (myReqId !== cameraStreamReqId || (modal && modal.classList.contains('hidden'))) return;
 
+        const openManualCropAfter = Boolean(state.cameraManualCrop);
         closeCameraModal();
         openViewerById(newPage.id);
+        if (openManualCropAfter) {
+          openCropMode(detectedQuad);
+        }
       } catch (err) {
         console.error('captureCameraPhoto error:', err);
         stopCameraStream();
@@ -3678,7 +3745,7 @@
       else openCropMode();
     }
 
-    function openCropMode() {
+    function openCropMode(initialCorners = null) {
       const page = state.pages[state.activePageIndex];
       if (!page) return;
 
@@ -3694,12 +3761,14 @@
       cropState.startThumbSrc = null;
       cropState.dragType = null;
       cropState.pointerId = null;
-      cropState.corners = [
-        { x: 0, y: 0 },
-        { x: 1, y: 0 },
-        { x: 1, y: 1 },
-        { x: 0, y: 1 }
-      ];
+      cropState.corners = (Array.isArray(initialCorners) && initialCorners.length === 4 && isCropQuadValid(initialCorners))
+        ? cloneCropCorners(initialCorners)
+        : [
+            { x: 0, y: 0 },
+            { x: 1, y: 0 },
+            { x: 1, y: 1 },
+            { x: 0, y: 1 }
+          ];
 
       const stage = document.getElementById('viewerStage');
       if (stage) {
