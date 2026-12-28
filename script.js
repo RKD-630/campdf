@@ -421,7 +421,7 @@
       });
     }
 
-    const DEFAULT_CAMERA_RATIO = 9 / 16;
+    const DEFAULT_CAMERA_RATIO = 16 / 9;
     const CAMERA_CAPTURE_MODES = {
       document: { label: 'Document', enhanceMode: 'crystal', convertA4: true,  idleHint: 'Document • 2× tap max focus' },
       idcard:   { label: 'ID Card',  enhanceMode: 'crystal', convertA4: false, idleHint: 'ID Card • 2× tap max focus' },
@@ -872,7 +872,7 @@
       const video = document.getElementById('cameraVideo');
       if (shell) {
         const isDesktopViewport = window.innerWidth >= 768 && window.innerHeight >= 620;
-        shell.style.aspectRatio = isDesktopViewport ? '9 / 16' : '';
+        shell.style.aspectRatio = isDesktopViewport ? '16 / 9' : '';
       }
       if (stage && box) {
         const sRect = stage.getBoundingClientRect();
@@ -884,10 +884,12 @@
             const fitW = vRect.width > 0 ? vRect.width : sRect.width;
             const fitH = vRect.height > 0 ? vRect.height : sRect.height;
             const scale = Math.min(fitW / video.videoWidth, fitH / video.videoHeight);
-            boxW = Math.min(sRect.width, video.videoWidth * scale);
-            boxH = Math.min(sRect.height, video.videoHeight * scale);
+            const renderW = video.videoWidth * scale;
+            const renderH = video.videoHeight * scale;
+            boxW = Math.min(sRect.width, renderW, renderH * DEFAULT_CAMERA_RATIO);
+            boxH = Math.min(sRect.height, boxW / DEFAULT_CAMERA_RATIO);
           } else {
-            const natRatio = 3 / 4;
+            const natRatio = DEFAULT_CAMERA_RATIO;
             boxW = Math.min(sRect.width, sRect.height * natRatio);
             boxH = Math.min(sRect.height, boxW / natRatio);
           }
@@ -1233,18 +1235,17 @@
       state.cameraCaptureMode = 'document';
       state.cameraFocusMode = 'auto';
       state.cameraFocusLevel = 0.5;
-      const isPortrait = window.innerHeight >= window.innerWidth;
-      // High-res 4:3 sensor stream keeps small document text sharp & uncropped in portrait
-      const prefRatio = isPortrait ? (3 / 4) : (4 / 3);
-      const prefW = isPortrait ? 1440 : 1920;
-      const prefH = isPortrait ? 1920 : 1440;
+      // High-res 16:9 sensor stream for 16:9 camera screen ratio
+      const prefRatio = DEFAULT_CAMERA_RATIO;
+      const prefW = 1920;
+      const prefH = 1080;
 
       // Mobile-compatible rear camera constraints cascade (auto-adapts to device sensor & WebViews)
       const attempts = [
         { video: { facingMode: { exact: 'environment' }, aspectRatio: { ideal: prefRatio }, width: { ideal: prefW }, height: { ideal: prefH } }, audio: false },
         { video: { facingMode: { ideal: 'environment' }, aspectRatio: { ideal: prefRatio }, width: { ideal: prefW }, height: { ideal: prefH } }, audio: false },
         { video: { facingMode: { exact: 'environment' } }, audio: false },
-        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false },
+        { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
         { video: { facingMode: { ideal: 'environment' } }, audio: false },
         { video: true, audio: false }
       ];
