@@ -977,8 +977,8 @@
       }
       if (dot) {
         dot.className = detected
-          ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0 transition-all'
-          : 'w-1.5 h-1.5 rounded-full bg-emerald-400/70 shrink-0 transition-all';
+          ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0 transition-colors'
+          : 'w-2 h-2 rounded-full bg-emerald-400/70 shrink-0 transition-colors';
       }
       if (changed && !cameraScanHintTimer && !isCapturingCamera) {
         setCameraHintText(getCameraIdleHint());
@@ -2028,7 +2028,7 @@
         closeCameraModal();
         openViewerById(newPage.id);
         if (openManualCropAfter) {
-          openCropMode(detectedQuad);
+          openCropMode(modeCfg.convertA4 === false ? detectedQuad : null);
         }
       } catch (err) {
         console.error('captureCameraPhoto error:', err);

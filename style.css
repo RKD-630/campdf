@@ -35,6 +35,7 @@
       width: 100%;
       max-width: 100vw;
       overflow-x: clip;
+      scrollbar-gutter: stable;
       -webkit-text-size-adjust: 100%;
       text-size-adjust: 100%;
       touch-action: manipulation;
@@ -487,6 +488,21 @@
       background-color: #f59e0b !important;
       border-color: #fcd34d !important;
       color: #0f172a !important;
+    }
+
+    :root[data-theme="dark"] #cameraTopBar button[aria-pressed="false"] {
+      background-color: rgba(245, 158, 11, 0.16) !important;
+      border-color: rgba(251, 191, 36, 0.45) !important;
+      color: #fde68a !important;
+      box-shadow: none !important;
+    }
+
+    :root[data-theme="dark"] #cameraTopBar button[aria-pressed="false"] * {
+      color: #fde68a !important;
+    }
+
+    :root[data-theme="dark"] #cameraTopBar button[aria-pressed="false"]:hover {
+      background-color: rgba(245, 158, 11, 0.28) !important;
     }
 
     /* Keep Filter Template thumbnails & Dropdown menu items readable in Dark Theme */
